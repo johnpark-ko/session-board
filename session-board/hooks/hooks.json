@@ -1,13 +1,96 @@
 {
  "description": "세션 지휘판 — 세션 일을 이 폴더에 적고 화면 파일을 새로 만듦(서버 없음). Node 가 없으면 세션 시작 때 설치 한 줄을 알려 줌",
  "hooks": {
-  "SessionStart": [{ "hooks": [{ "type": "command", "timeout": 10, "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" start; else echo '[세션 지휘판] 이 컴퓨터에 Node.js 가 없어 흐름을 적지 못해요. 사용자에게 설치 명령 한 줄을 그대로 보여 주세요 — 윈도우: winget install OpenJS.NodeJS.LTS · 맥: brew install node — 설치 뒤 Claude 를 다시 켜면 돼요.'; fi" }] }],
-  "UserPromptSubmit": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "PreToolUse": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "PostToolUse": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "PostToolUseFailure": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "Notification": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "Stop": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }],
-  "SessionEnd": [{ "hooks": [{ "type": "command", "timeout": 5, "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true" }] }]
- }
+  "SessionStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 10,
+      "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" start; else echo '[세션 지휘판] 이 컴퓨터에 Node.js 가 없어 흐름을 적지 못해요. 사용자에게 설치 명령 한 줄을 그대로 보여 주세요 — 윈도우: winget install OpenJS.NodeJS.LTS · 맥: brew install node — 설치 뒤 Claude 를 다시 켜면 돼요.'; fi"
+     }
+    ]
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "PreToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "PostToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "PostToolUseFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "Notification": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "SessionEnd": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ]
+ },
+ "modules": [
+  "./band.tsx"
+ ]
 }

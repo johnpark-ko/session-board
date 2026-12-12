@@ -27,7 +27,19 @@ export function kindOf(tool = '') {
 export const KINDS = {
   read: { icon: '🔎', name: '살펴보기' }, edit: { icon: '✏️', name: '고치기' }, run: { icon: '⚙️', name: '명령 실행' },
   team: { icon: '👥', name: '팀에 맡김' }, web: { icon: '🌐', name: '웹 찾기' }, tool: { icon: '🧩', name: '연결 도구' }, etc: { icon: '•', name: '기타' },
+  sys: { icon: '🔔', name: '알림·보고' },
 };
+
+/** 사람이 친 말이 아니라 앱·보조 세션·명령이 넣은 글(알림·보고·슬래시 명령 펼침) → 그 종류 이름(아니면 ''). 지시로 세지 않는다. */
+const SYS_TAGS = {
+  'task-notification': '할 일 알림', 'agent-message': '보조 세션 보고', 'system-reminder': '시스템 알림',
+  'command-message': '명령', 'command-name': '명령', 'local-command-stdout': '명령 결과',
+  'cross-session-message': '다른 세션 말', 'side-sessions-event': '보조 세션 소식',
+};
+export function sysKindOf(prompt = '') {
+  const m = /^\s*<([a-z-]+)[\s>]/.exec(String(prompt ?? ''));
+  return (m && SYS_TAGS[m[1]]) || '';
+}
 
 const cut = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const base = (p) => (p ? String(p).split(/[\\/]/).pop() : '');
@@ -48,7 +60,7 @@ export function entryOf(h, now = new Date().toISOString()) {
   const e = { ts: now, sid: String(h.session_id || '').slice(0, 12), ev: h.hook_event_name };
   switch (h.hook_event_name) {
     case 'SessionStart': return { ...e, src: h.source || '' };
-    case 'UserPromptSubmit': return { ...e, text: cut(h.prompt, 400) };
+    case 'UserPromptSubmit': { const sys = sysKindOf(h.prompt); return sys ? { ...e, text: cut(h.prompt, 160), sys } : { ...e, text: cut(h.prompt, 400) }; }
     case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure':
       return { ...e, tool: h.tool_name, id: h.tool_use_id || '', label: labelOf(h.tool_name, h.tool_input || {}), ...(h.hook_event_name === 'PostToolUseFailure' ? { err: cut(h.error, 160) } : {}) };
     case 'Notification': return { ...e, text: cut(h.message, 160) };
@@ -67,6 +79,14 @@ export function buildFlows(lines) {
     let f = s.flows[s.flows.length - 1];
     if (L.ev === 'SessionStart') { s.ended = false; continue; }
     if (L.ev === 'SessionEnd') { s.ended = true; if (f && !f.done) f.done = L.ts; continue; }
+    if (L.ev === 'UserPromptSubmit' && L.sys) { // 알림·보고는 새 흐름을 열지 않고 지금 흐름에 한 칸(그 흐름이 다시 일함)
+      if (!f) { f = { text: '(지시 전 일)', start: L.ts, nodes: [], done: null, waiting: null }; s.flows.push(f); }
+      f.done = null; f.waiting = null;
+      let n = f.nodes[f.nodes.length - 1];
+      if (!n || n.kind !== 'sys') { n = { kind: 'sys', count: 0, labels: [], errors: [], running: 0, start: L.ts, end: L.ts }; f.nodes.push(n); }
+      n.count++; n.end = L.ts; if (!n.labels.includes(L.sys)) n.labels.push(L.sys);
+      continue;
+    }
     if (L.ev === 'UserPromptSubmit') { if (f && !f.done) f.done = L.ts; s.flows.push({ text: L.text, start: L.ts, nodes: [], done: null, waiting: null }); continue; }
     if (!f) { f = { text: '(지시 전 일)', start: L.ts, nodes: [], done: null, waiting: null }; s.flows.push(f); }
     if (L.ev === 'Stop') { f.done = L.ts; f.waiting = null; for (const n of f.nodes) n.running = 0; continue; }
