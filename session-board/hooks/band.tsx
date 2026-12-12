@@ -102,7 +102,13 @@ export const register: Register = on => {
       for (const p of fresh) {
         if (p.sid && p.sid !== me) continue
         // 지휘판 안 대화(대표 q19 A): 사람이 화면에 쓴 말 그대로 · 시안 고르기는 알림 글로
-        if (p.kind === 'say' && typeof p.text === 'string') void $.prompt.submit({ text: p.text.slice(0, 2000), asUser: true })
+        if (p.kind === 'say' && typeof p.text === 'string') {
+          // 지휘판에서 보낸 말도 지시: 횟수 · 자동 분류(대표 n0018) — 플러그인이 넣은 말이라 prompt.submit 훅에서는 빠지므로 여기서
+          const text = p.text.slice(0, 2000)
+          await update($, tally, t => ({ ...t, prompts: t.prompts + 1 }))
+          if (topicKey(text)) void classify($, text)
+          void $.prompt.submit({ text, asUser: true })
+        }
         else if (p.file && p.option) void $.prompt.submit({ text: pickText(p) })
       }
     })

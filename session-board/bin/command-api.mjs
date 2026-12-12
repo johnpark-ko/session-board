@@ -58,18 +58,19 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, now = new
     const id = 'q' + String(i + 1).padStart(2, '0'); const fl = flows.find((x) => inFlow(x, a.ts));
     const answered = a.answer && a.answer !== '(답하지 않음)';
     questions.push({ id, title: a.title, detail: (a.checks || []).map((c, j) => `${j + 1}. ${c}`).join('\n'), options: a.options || [], recommended: null, team: 'lead', taskId: null,
-      status: 'closed', createdAt: a.ts, closedAt: a.ts, flow: fl ? fl.flow : null, step: null, node: fl ? { flow: fl.flow, step: fl.steps[fl.steps.length - 1].id, by: 'explicit' } : null });
+      status: 'closed', createdAt: a.ts, closedAt: a.ts, flow: fl ? fl.id : null, step: null, node: fl ? { flow: fl.id, step: fl.steps[fl.steps.length - 1].id, by: 'explicit' } : null });
     if (answered) answers[id] = { id, choice: a.pick != null ? a.options[a.pick] : '', memo: a.answer, at: a.ts, source: 'mac', count: 1, edited: false, read: true };
   });
   const notes = [], noteAnswers = {};
-  flows.forEach((fl, i) => { // 지시 = 대표 말(대화) · Claude 마지막 답 = 그 말의 답
+  flows.forEach((fl, i) => { // 지시 = 대표 말(대화) · Claude 마지막 답 = 그 말의 답 — 화면은 흐름 번호(id)로 찾음(대표 n0018)
     const nid = 'n' + String(flows.length - i).padStart(4, '0');
-    notes.push({ id: nid, at: fl.first, flow: fl.flow, step: 's1', order: true, auto: false, text: fl.ask, read: true, readAt: fl.first, ...(fl._f.reply ? { answer: { text: fl._f.reply, at: fl.ended } } : {}) });
-    if (fl._f.reply) noteAnswers[nid] = { text: fl._f.reply, at: fl.ended, flow: fl.flow, step: 's1' };
+    const step = fl._f.reply ? fl.steps[fl.steps.length - 1].id : 's1'; // 답이 있으면 '끝 · Claude 답' 칸에, 아직이면 지시 칸에
+    notes.push({ id: nid, at: fl.first, flow: fl.id, step, order: true, auto: false, text: fl.ask, read: true, readAt: fl.first, ...(fl._f.reply ? { answer: { text: fl._f.reply, at: fl.ended } } : {}) });
+    if (fl._f.reply) noteAnswers[nid] = { text: fl._f.reply, at: fl.ended, flow: fl.id, step };
   });
   const steps = flows.flatMap((x) => x.steps);
   const count = (st) => steps.filter((x) => x.status === st).length;
-  const waiting = flows.filter((x) => x._f.waiting && !x.ended).map((x) => ({ flow: x.flow, step: x.steps[x.steps.length - 1].id, label: x._f.waiting, since: x.last }));
+  const waiting = flows.filter((x) => x._f.waiting && !x.ended).map((x) => ({ flow: x.id, title: x.flow, step: x.steps[x.steps.length - 1].id, label: x._f.waiting, since: x.last }));
   const out = flows.map(({ _f, ...x }) => x);
   return {
     now, project: { id: project, name: name || project, pno: '세션' },

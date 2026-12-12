@@ -31,8 +31,20 @@ test('세션 기록 → 지휘판 흐름: 지시 → 일 칸 → 팀 곁가지 �
   assert.ok(f.edges.some((e) => e.from === 's1' && e.to === f.steps[3].id), '팀은 지시에서 갈라짐');
   assert.equal(st.questions[0].title, '확인'); assert.equal(st.answers[st.questions[0].id].choice, 'A: 예');
   assert.equal(st.notes[0].text, '로그인 고쳐 줘'); assert.equal(st.notes[0].answer.text, '고쳤어요');
+  // 화면은 흐름 번호로 찾음(대표 n0018): 말·답·물음 모두 f.id · 답 있는 말은 '끝 · Claude 답' 칸에
+  assert.equal(st.notes[0].flow, f.id); assert.equal(st.notes[0].step, f.steps.at(-1).id);
+  assert.equal(st.noteAnswers[st.notes[0].id].flow, f.id);
+  assert.equal(st.questions[0].node.flow, f.id); assert.equal(st.questions[0].flow, f.id);
   assert.equal(projectsOf(st).projects[0].id, 'app');
   assert.deepEqual(emptyOf('permissions', 'app').pending, []);
+});
+
+test('기다리는 흐름: 내 차례 · 아직 답 없는 말은 지시 칸에', () => {
+  const L = [entryOf(h('UserPromptSubmit', { prompt: '지워도 돼?' }), T(1)), entryOf(h('PermissionRequest', { tool_name: 'Bash' }), T(2))].filter(Boolean);
+  const st = stateOf(buildFlows(L), { project: 'app', now: T(3) });
+  const f = st.flows[0];
+  assert.equal(st.notes[0].flow, f.id); assert.equal(st.notes[0].step, 's1');
+  for (const w of st.ceo.waiting) assert.equal(w.flow, f.id);
 });
 
 test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 쓴 말은 그 세션 우편함에', async () => {
