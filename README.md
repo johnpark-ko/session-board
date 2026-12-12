@@ -10,11 +10,11 @@
 ## 깔기(윈도우·맥 같음 · 로그인 필요 없음)
 Claude 데스크톱 앱 Code 탭(또는 터미널 `claude`)의 입력칸에:
 1. `/plugin marketplace add johnpark-ko/session-board`
-2. `/plugin install session-board@session-board-kit`
+2. `/plugin install session-board@qip-session-board`
 3. 세션을 새로 열어요(훅은 새 세션부터 동작).
 
 ## 새 판 받기
-`/plugin marketplace update session-board-kit` → `/plugin` 에서 session-board 업데이트 → 새 세션.
+`/plugin marketplace update qip-session-board` → `/plugin` 에서 session-board 업데이트 → 새 세션.
 
 ## 쓰기
 - 입력칸에 `/session-board:open` (또는 "세션 지휘판 열어 줘") → 인앱 브라우저에 흐름이 떠요. 몇 초마다 저절로 새로 고침.

@@ -1,6 +1,14 @@
 {
- "name": "session-board-kit",
- "description": "세션 지휘판 시험 꾸러미",
- "owner": { "name": "상황판" },
- "plugins": [ { "name": "session-board", "source": "./session-board", "description": "이 세션 혼자 쓰는 흐름 화면(인앱 브라우저)" } ]
+ "name": "qip-session-board",
+ "description": "세션 지휘판(QIP) — Claude Code 세션 흐름을 인앱 브라우저로",
+ "owner": {
+  "name": "상황판"
+ },
+ "plugins": [
+  {
+   "name": "session-board",
+   "source": "./session-board",
+   "description": "이 세션 혼자 쓰는 흐름 화면(인앱 브라우저)"
+  }
+ ]
 }

@@ -11,7 +11,7 @@
 1. 이 꾸러미(zip)를 풀어요 — 예: `C:\Users\<이름>\session-board-kit`
 2. Claude 데스크톱 앱 Code 탭(또는 터미널 `claude`)의 입력칸에:
    - `/plugin marketplace add C:\Users\<이름>\session-board-kit`
-   - `/plugin install session-board@session-board-kit`
+   - `/plugin install session-board@qip-session-board`
 3. 세션을 새로 열어요(훅은 새 세션부터 동작).
 
 ## 쓰기
