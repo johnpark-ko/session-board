@@ -188,10 +188,19 @@ export const register: Register = on => {
           key="open"
           label="지휘판 보기"
           onPress={async () => {
-            // 대표 q17 A: Claude 를 안 거치고 이 컴퓨터의 기본 브라우저(크롬 등)로 바로. 안 되면 예전처럼 명령으로(앱 안 브라우저)
+            // 대표 q17 A: Claude 를 안 거치고 이 컴퓨터의 기본 브라우저(크롬 등)로 바로 — 지휘판 화면 그대로(q21 B). 안 되면 예전처럼 명령으로(앱 안 브라우저)
             const r = await $.process.run(['node', `${$.plugin.root}/bin/sb.mjs`, 'browser'], { timeoutMs: 15000 }).catch(() => null)
             if (r && r.exitCode === 0) $.ui.toast('세션 지휘판을 브라우저로 열었어요')
             else await $.command.run({ command: 'session-board:open' })
+          }}
+        />
+        <Button
+          key="three"
+          label="세 칸"
+          onPress={async () => {
+            // 대표 n0017 Q1 B: 지금 세 칸 화면도 남겨 두고 둘 다 열 수 있게
+            const r = await $.process.run(['node', `${$.plugin.root}/bin/sb.mjs`, 'browser', 'three'], { timeoutMs: 15000 }).catch(() => null)
+            if (!r || r.exitCode !== 0) await $.command.run({ command: 'session-board:open' })
           }}
         />
         <Button key="hide" label="숨기기" onPress={() => update($, isHidden, () => true)} />

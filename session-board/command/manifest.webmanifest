@@ -1,0 +1,19 @@
+{
+  "name": "지휘판",
+  "short_name": "지휘판",
+  "description": "프로젝트 흐름·대표 확인을 한눈에 보는 새 상황판",
+  "lang": "ko",
+  "id": "/command/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0B141B",
+  "background_color": "#0B141B",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

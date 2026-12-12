@@ -20,6 +20,15 @@ test('입력칸 위 한 줄: [지휘판 보기] 를 누르면 기본 브라우�
   await ui.unmount()
 })
 
+test('[세 칸] 은 지금 세 칸 화면으로(대표 n0017 Q1 B)', async ($, on) => {
+  const ran: string[][] = []
+  on('process.run', (_, e) => { ran.push([...(e as { argv: string[] }).argv]); return { value: { exitCode: 0, stdout: '', stderr: '' } } as never })
+  const ui = await $.ui.mount({ ...BAND, props: PROPS })
+  await ui.press({ key: 'three' })
+  expect(ran[0]?.slice(-2)).toEqual(['browser', 'three'])
+  await ui.unmount()
+})
+
 test('브라우저로 못 열면 예전처럼 /session-board:open', async ($, on) => {
   const sent: string[] = []
   on('process.run', () => ({ value: { exitCode: 2, stdout: '', stderr: '' } }) as never)
