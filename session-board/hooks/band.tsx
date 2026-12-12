@@ -1,9 +1,9 @@
 // 세션 지휘판 — 입력칸 위 한 줄(대표 q210 A): 지금 상태 + [지휘판 보기] 단추.
 // 단추를 누르면 /session-board:open 명령을 돌림 → Claude 가 인앱 브라우저에 흐름 화면을 엶.
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
-import type { Ask, Tally } from '../types'
+import type { Ask, ModFile, Pick, Tally } from '../types'
 
 const tally = atom({ plugin: 'session-board', key: 'tally' } as const, { prompts: 0, tools: 0, fails: 0 } as Tally)
 // 앱·보조 세션·명령이 넣은 글(알림·보고·슬래시 명령 펼침)은 지시로 세지 않음 — sb.mjs sysKindOf 와 같은 표
@@ -13,6 +13,34 @@ const isHidden = atom({ plugin: 'session-board', key: 'isHidden' } as const, fal
 const asking = atom({ plugin: 'session-board', key: 'ask' } as const, null as Ask | null, { shape: 'ask-1' })
 const PANE = 'session-board-ask'
 const TOOL = 'mcp__session-board__ask'
+// 흐름 화면(sb.mjs)과 나누는 파일 — 작업 폴더 기준. mod.json 은 이 모드만 씀 · inbox.json 은 보기 도우미만 씀
+const MOD = '.claude/session-board/mod.json'
+const INBOX = '.claude/session-board/inbox.json'
+// 시안 고르기를 어디까지 전했는지(이 시각보다 뒤에 고른 것만 전함)
+const pickedUpTo = atom({ plugin: 'session-board', key: 'pickedUpTo' } as const, '' as string)
+
+/** sb.mjs topicKey 와 같은 열쇠(지시 글 → 주제 자리). */
+export const topicKey = (t: string) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+
+/** 작은 모델 답 → 주제 한 줄(2~4 낱말 · 따옴표·마침표 뺌). 못 쓰면 ''. */
+export function topicOf(reply: string): string {
+  const t = String(reply ?? '').split('\n')[0]!.replace(/^주제\s*[:：]\s*/, '').replace(/["'`.。「」]/g, '').trim()
+  return t.length >= 1 && t.length <= 20 ? t : ''
+}
+
+/** 시안 고르기 → Claude 에게 보낼 글. */
+export const pickText = (p: Pick) => `[세션 지휘판] 사용자가 시안 ${p.file} 에서 「${p.option}」 을 골랐어요. 이 고르기대로 이어서 해 주세요.`
+
+let chain: Promise<unknown> = Promise.resolve() // mod.json 쓰기를 한 줄로 세움(같은 세션 안에서 겹치지 않게)
+function patchMod($: EngineInterface, fn: (m: ModFile) => void) {
+  chain = chain.then(async () => {
+    let m: ModFile = {}
+    try { m = JSON.parse(await $.fs.read(MOD)) as ModFile } catch {}
+    fn(m)
+    await $.fs.write(MOD, JSON.stringify(m))
+  }).catch(() => {})
+  return chain
+}
 
 /** 사람이 누른 것 → Claude 가 읽을 한 줄씩. */
 export function answerText(a: Ask): string {
@@ -20,6 +48,25 @@ export function answerText(a: Ask): string {
   a.checks.forEach((c, i) => lines.push(`${i + 1}. ${c} → ${a.marks[i] === 'ok' ? '맞음' : a.marks[i] === 'no' ? '다름' : '안 봄'}`))
   if (a.options.length) lines.push(`고른 것: ${a.pick === null ? '(고르지 않음)' : a.options[a.pick]}`)
   return lines.join('\n')
+}
+
+async function classify($: EngineInterface, text: string) {
+  let known: string[] = []
+  try { known = [...new Set(Object.values((JSON.parse(await $.fs.read(MOD)) as ModFile).topics ?? {}))].slice(-30) } catch {}
+  const r = await $.model.complete({
+    model: 'haiku',
+    maxTokens: 30,
+    timeoutMs: 20000,
+    system: '너는 일 지시를 주제로 묶는다. 답은 주제 한 줄만: 2~4 낱말의 쉬운 한국어. 설명·따옴표 없이.',
+    prompt: `이미 있는 주제: ${known.length ? known.join(', ') : '(없음)'}\n맞는 것이 있으면 그 이름을 그대로, 없으면 새 주제.\n\n지시: ${text.slice(0, 600)}`,
+  }).catch(() => null)
+  const topic = r && r.isAnswered ? topicOf(r.text) : ''
+  if (!topic) return
+  await patchMod($, m => {
+    const t = { ...(m.topics ?? {}), [topicKey(text)]: topic }
+    const keys = Object.keys(t)
+    m.topics = keys.length > 300 ? Object.fromEntries(keys.slice(-300).map(k => [k, t[k] ?? ''])) : t
+  })
 }
 
 export const register: Register = on => {
@@ -42,6 +89,17 @@ export const register: Register = on => {
       isDeferred: false,
       whenToUse: '사용자에게 확인·고르기를 받아야 할 때',
     })
+    // 흐름 화면에서 시안을 고르면(보기 도우미가 inbox.json 에 적음) → 이 세션에 전함. 처음 켤 때는 지금까지 것은 건너뜀
+    if (!(await read($, pickedUpTo))) await update($, pickedUpTo, () => new Date().toISOString())
+    $.clock.every(3000, async () => {
+      let list: Pick[] = []
+      try { list = JSON.parse(await $.fs.read(INBOX)) as Pick[] } catch { return }
+      const since = await read($, pickedUpTo)
+      const fresh = list.filter(p => p && typeof p.ts === 'string' && p.ts > since).sort((x, y) => (x.ts < y.ts ? -1 : 1))
+      if (!fresh.length) return
+      await update($, pickedUpTo, () => fresh[fresh.length - 1]!.ts)
+      for (const p of fresh) void $.prompt.submit({ text: pickText(p) })
+    })
     return next(e)
   })
 
@@ -56,6 +114,8 @@ export const register: Register = on => {
     await update($, asking, () => null)
     if (!r.isPlaced) return { result: { placed: false }, content: [{ type: 'text', text: '옆 칸을 띄울 수 없어요 — 채팅으로 물어 주세요.' }] }
     const v = r.value as Ask | undefined
+    const ts = new Date().toISOString()
+    await patchMod($, m => { m.asks = [...(m.asks ?? []), { ts, title: a.title, checks, marks: v ? v.marks : a.marks, options, pick: v ? v.pick : null, answer: v ? answerText(v) : '(답하지 않음)' }].slice(-100) })
     if (!v) return { result: { answered: false }, content: [{ type: 'text', text: '사용자가 답하지 않고 옆 칸을 닫았어요.' }] }
     return { result: { answered: true, marks: v.marks, pick: v.pick }, content: [{ type: 'text', text: answerText(v) }] }
   })
@@ -90,7 +150,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (!e.command && !e.isMeta && !SYS.test(e.text ?? '')) await update($, tally, t => ({ ...t, prompts: t.prompts + 1 }))
+    const text = e.text ?? ''
+    if (!e.command && !e.isMeta && !SYS.test(text) && e.origin?.kind !== 'plugin') {
+      await update($, tally, t => ({ ...t, prompts: t.prompts + 1 }))
+      if (topicKey(text)) void classify($, text) // 자동 분류(대표 q08 B): 작은 모델이 주제를 붙임 — 기다리지 않음
+    }
     return next(e)
   })
 

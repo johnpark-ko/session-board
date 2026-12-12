@@ -1,5 +1,5 @@
-import { expect, test } from 'claude-code/testing'
-import { answerText } from '../hooks/band'
+import { expect, mock, test } from 'claude-code/testing'
+import { answerText, pickText, topicKey, topicOf } from '../hooks/band'
 
 const BAND = { plugin: 'session-board', surface: 'desktop', component: 'AbovePrompt' } as const
 const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10 }
@@ -63,4 +63,43 @@ test('옆 칸 물음: 도구를 부르면 옆 칸이 열리고, 누른 답이 �
 test('답을 Claude 가 읽을 글로', () => {
   const t = answerText({ id: 'x', title: 't', checks: ['가', '나', '다'], marks: ['ok', 'no', null], options: ['A: 하나', 'B: 둘'], pick: 1 })
   expect(t).toBe('1. 가 → 맞음\n2. 나 → 다름\n3. 다 → 안 봄\n고른 것: B: 둘')
+})
+
+test('자동 분류: 작은 모델이 붙인 주제가 mod.json 에', async ($, on) => {
+  const files: Record<string, string> = {}
+  const asked: string[] = []
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('model.complete', (_, e) => { asked.push((e as { model: string }).model); return { value: { isAnswered: true, text: '주제: 로그인 고치기', usage: {}, model: 'haiku' } } as never })
+  on('fs.read', (_, e) => { const f = files[(e as { path: string }).path]; return (f === undefined ? { deny: 'ENOENT' } : { value: f }) as never })
+  on('fs.write', (_, e) => { const x = e as { path: string; text: string }; files[x.path] = x.text; return { value: undefined } as never })
+  await $.prompt.submit({ text: '로그인  고쳐 줘' })
+  const modOf = () => Object.entries(files).find(([k]) => k.endsWith('.claude/session-board/mod.json'))?.[1]
+  for (let i = 0; i < 20 && !modOf(); i++) await new Promise(r => setTimeout(r, 10))
+  expect(asked).toEqual(['haiku'])
+  expect(JSON.parse(modOf() ?? '{}').topics).toEqual({ [topicKey('로그인 고쳐 줘')]: '로그인 고치기' })
+})
+
+test('주제 글 다듬기 · 시안 고르기 글', () => {
+  expect(topicOf('"화면 시안".\n설명')).toBe('화면 시안')
+  expect(topicOf('')).toBe('')
+  expect(topicOf('아주 긴 설명이 붙은 답이라서 주제로 쓰기에는 너무 길어요')).toBe('')
+  expect(pickText({ id: '1', file: 'docs/design/a.html', option: 'B: 둘', ts: 'x' })).toContain('「B: 둘」')
+})
+
+test('흐름 화면에서 고른 시안이 세션에 전해짐(켜기 전 것은 건너뜀)', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  const sent: string[] = []
+  const inbox = [
+    { id: 'old', file: 'docs/design/a.html', option: 'A: 하나', ts: '2000-01-01T00:00:00.000Z' },
+    { id: 'new', file: 'docs/design/a.html', option: 'B: 둘', ts: '2999-01-01T00:00:00.000Z' },
+  ]
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => { sent.push(e.text); return { text: e.text } as never })
+  on('fs.read', (_, e) => { return ((e as { path: string }).path.endsWith('inbox.json') ? { value: JSON.stringify(inbox) } : { deny: 'ENOENT' }) as never })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3100)
+  await clock.advance(3100)
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toContain('「B: 둘」')
 })
