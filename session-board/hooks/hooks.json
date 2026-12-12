@@ -88,6 +88,61 @@
      }
     ]
    }
+  ],
+  "SubagentStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "SubagentStop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "TaskCreated": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "TaskCompleted": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
+  ],
+  "PermissionRequest": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "timeout": 5,
+      "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs\" record 2>/dev/null || true"
+     }
+    ]
+   }
   ]
  },
  "modules": [

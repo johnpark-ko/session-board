@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { entryOf, buildFlows, renderHtml, record, kindOf, labelOf, sysKindOf } from '../session-board/bin/sb.mjs';
+import { entryOf, buildFlows, renderHtml, record, kindOf, labelOf, sysKindOf, mask } from '../session-board/bin/sb.mjs';
 
 const SB = fileURLToPath(new URL('../session-board/bin/sb.mjs', import.meta.url));
 const T = (i) => `2026-12-12T03:00:${String(i).padStart(2, '0')}.000Z`;
@@ -109,4 +109,38 @@ test('알림·보조 세션 보고·슬래시 명령은 지시로 세지 않음 
   assert.deepEqual(f.nodes[1].labels, ['할 일 알림', '보조 세션 보고']);
   assert.match(renderHtml([s], { project: 'app', now: T(6) }), /🔔 알림·보고/);
   assert.equal((renderHtml([s], { project: 'app', now: T(6) }).match(/💬 지시/g) || []).length, 2);
+});
+
+test('비밀처럼 보이는 글은 가림', () => {
+  assert.equal(mask('curl -H "Authorization: Bearer abc.def"'), 'curl -H "Authorization: Bearer ●●●"');
+  assert.match(mask('API_KEY=sk-live-1234567890abcdef npm start'), /API_KEY=●●●/);
+  assert.equal(mask('git push origin main'), 'git push origin main');
+  const e = entryOf({ session_id: 's', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'TOKEN=abcdef123 ./deploy.sh', description: '배포' } }, T(1));
+  assert.equal(e.label, '배포'); assert.match(e.cmd, /TOKEN=●●●/); assert.doesNotMatch(e.cmd, /abcdef123/);
+});
+
+test('팀 곁가지 · 할 일 · 허락 기다림 · 바뀐 파일 · 칸 자세히', () => {
+  const h = (ev, x = {}) => ({ session_id: 's1', hook_event_name: ev, ...x });
+  const L = [
+    entryOf(h('UserPromptSubmit', { prompt: '로그인 고쳐 줘' }), T(1)),
+    entryOf(h('TaskCreated', { task_id: 't1', task_subject: '원인 찾기' }), T(2)),
+    entryOf(h('TaskCreated', { task_id: 't2', task_subject: '고치기' }), T(2)),
+    entryOf(h('SubagentStart', { agent_id: 'ag1', agent_type: 'Explore' }), T(3)),
+    entryOf(h('PreToolUse', { agent_id: 'ag1', tool_name: 'Grep', tool_input: { pattern: 'login' } }), T(4)),
+    entryOf(h('PostToolUse', { agent_id: 'ag1', tool_name: 'Grep', tool_input: { pattern: 'login' } }), T(5)),
+    entryOf(h('SubagentStop', { agent_id: 'ag1', agent_type: 'Explore' }), T(6)),
+    entryOf(h('TaskCompleted', { task_id: 't1', task_subject: '원인 찾기' }), T(7)),
+    entryOf(h('PreToolUse', { tool_name: 'Edit', tool_use_id: 'u1', tool_input: { file_path: '/x/src/login.js' } }), T(8)),
+    entryOf(h('PostToolUse', { tool_name: 'Edit', tool_use_id: 'u1', tool_input: { file_path: '/x/src/login.js' }, duration_ms: 40 }), T(9)),
+    entryOf(h('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'rm -rf build', description: '빌드 지우기' } }), T(10)),
+  ];
+  const f = buildFlows(L)[0].flows[0];
+  assert.deepEqual(f.team.map((t) => [t.type, t.count, !!t.end]), [['Explore', 1, true]]);
+  assert.deepEqual(f.nodes.map((n) => n.kind), ['edit'], '팀 안 도구는 본 흐름 칸에 안 들어감');
+  assert.deepEqual(f.tasks.map((t) => [t.subject, t.done]), [['원인 찾기', true], ['고치기', false]]);
+  assert.deepEqual(f.files, ['login.js'], '파일 이름만(경로 없이)');
+  assert.equal(f.nodes[0].items[0].ms, 40);
+  assert.match(f.waiting, /허락 기다림 — 빌드 지우기/);
+  const g = buildFlows([...L, entryOf(h('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }), T(11))])[0].flows[0];
+  assert.equal(g.waiting, null, '허락 뒤 일이 이어지면 기다림이 풀림');
 });

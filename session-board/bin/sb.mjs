@@ -55,21 +55,48 @@ export function labelOf(tool, input = {}) {
   return String(tool).replace(/^mcp__[^_]+__/, '');
 }
 
-/** 훅 입력(JSON) → 적을 한 줄(없으면 null). */
+/** 비밀처럼 보이는 글(열쇠·토큰·비밀번호=…)을 가림 — 명령 한 줄을 적기 전에. */
+export function mask(s) {
+  return String(s ?? '')
+    .replace(/\b(Bearer|Basic)\s+[^\s"']+/gi, '$1 ●●●')
+    .replace(/((?:api[_-]?key|token|secret|password|passwd|pwd|auth)[\w-]*\s*[=:]\s*)(?!(?:Bearer|Basic)\b)[^\s"']+/gi, '$1●●●')
+    .replace(/\b(sk|pk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{8,}/g, '●●●')
+    .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}\b/g, '●●●');
+}
+
+/** 훅 입력(JSON) → 적을 한 줄(없으면 null). 보조 에이전트(팀) 안의 일이면 agent 를 붙임. */
 export function entryOf(h, now = new Date().toISOString()) {
   const e = { ts: now, sid: String(h.session_id || '').slice(0, 12), ev: h.hook_event_name };
+  if (h.agent_id) e.agent = String(h.agent_id).slice(0, 16);
   switch (h.hook_event_name) {
     case 'SessionStart': return { ...e, src: h.source || '' };
     case 'UserPromptSubmit': { const sys = sysKindOf(h.prompt); return sys ? { ...e, text: cut(h.prompt, 160), sys } : { ...e, text: cut(h.prompt, 400) }; }
-    case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure':
-      return { ...e, tool: h.tool_name, id: h.tool_use_id || '', label: labelOf(h.tool_name, h.tool_input || {}), ...(h.hook_event_name === 'PostToolUseFailure' ? { err: cut(h.error, 160) } : {}) };
+    case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure': {
+      const inp = h.tool_input || {};
+      const x = { ...e, tool: h.tool_name, id: h.tool_use_id || '', label: mask(labelOf(h.tool_name, inp)) };
+      if (kindOf(h.tool_name) === 'edit' && (inp.file_path || inp.notebook_path)) x.file = base(inp.file_path || inp.notebook_path);
+      if (h.hook_event_name === 'PreToolUse' && inp.command) x.cmd = mask(cut(String(inp.command).split('\n')[0], 120));
+      if (Number.isFinite(h.duration_ms)) x.ms = Math.round(h.duration_ms);
+      if (h.hook_event_name === 'PostToolUseFailure') x.err = mask(cut(h.error, 160));
+      return x;
+    }
+    case 'SubagentStart': return { ...e, atype: cut(h.agent_type || '팀', 40) };
+    case 'SubagentStop': return { ...e, atype: cut(h.agent_type || '팀', 40) };
+    case 'TaskCreated': case 'TaskCompleted': return { ...e, task: String(h.task_id || '').slice(0, 40), subject: mask(cut(h.task_subject, 80)) };
+    case 'PermissionRequest': return { ...e, tool: h.tool_name, label: mask(labelOf(h.tool_name, h.tool_input || {})) };
     case 'Notification': return { ...e, text: cut(h.message, 160) };
     case 'Stop': case 'SessionEnd': return e;
     default: return null;
   }
 }
 
-/** 기록 줄들 → 세션별 흐름. 지시(UserPromptSubmit) 하나 = 흐름 하나, 그 안 도구는 같은 종류끼리 이어 묶은 칸. */
+export const MAX_ITEMS = 60; // 칸 하나에 남기는 자세한 줄 수
+
+const newFlow = (text, ts) => ({ text, start: ts, nodes: [], done: null, waiting: null, team: [], tasks: [], files: [] });
+const newNode = (kind, ts) => ({ kind, count: 0, labels: [], errors: [], running: 0, start: ts, end: ts, items: [] });
+
+/** 기록 줄들 → 세션별 흐름. 지시(UserPromptSubmit) 하나 = 흐름 하나, 그 안 도구는 같은 종류끼리 이어 묶은 칸.
+ *  흐름마다: team(보조 에이전트 곁가지) · tasks(할 일) · files(고친 파일) · 칸마다 items(한 번 한 번의 자세한 줄). */
 export function buildFlows(lines) {
   const sessions = new Map();
   const ses = (sid, ts) => { if (!sessions.has(sid)) sessions.set(sid, { sid, start: ts, last: ts, flows: [], ended: false }); const s = sessions.get(sid); s.last = ts; return s; };
@@ -80,28 +107,46 @@ export function buildFlows(lines) {
     if (L.ev === 'SessionStart') { s.ended = false; continue; }
     if (L.ev === 'SessionEnd') { s.ended = true; if (f && !f.done) f.done = L.ts; continue; }
     if (L.ev === 'UserPromptSubmit' && L.sys) { // 알림·보고는 새 흐름을 열지 않고 지금 흐름에 한 칸(그 흐름이 다시 일함)
-      if (!f) { f = { text: '(지시 전 일)', start: L.ts, nodes: [], done: null, waiting: null }; s.flows.push(f); }
+      if (!f) { f = newFlow('(지시 전 일)', L.ts); s.flows.push(f); }
       f.done = null; f.waiting = null;
       let n = f.nodes[f.nodes.length - 1];
-      if (!n || n.kind !== 'sys') { n = { kind: 'sys', count: 0, labels: [], errors: [], running: 0, start: L.ts, end: L.ts }; f.nodes.push(n); }
+      if (!n || n.kind !== 'sys') { n = newNode('sys', L.ts); f.nodes.push(n); }
       n.count++; n.end = L.ts; if (!n.labels.includes(L.sys)) n.labels.push(L.sys);
       continue;
     }
-    if (L.ev === 'UserPromptSubmit') { if (f && !f.done) f.done = L.ts; s.flows.push({ text: L.text, start: L.ts, nodes: [], done: null, waiting: null }); continue; }
-    if (!f) { f = { text: '(지시 전 일)', start: L.ts, nodes: [], done: null, waiting: null }; s.flows.push(f); }
-    if (L.ev === 'Stop') { f.done = L.ts; f.waiting = null; for (const n of f.nodes) n.running = 0; continue; }
+    if (L.ev === 'UserPromptSubmit') { if (f && !f.done) f.done = L.ts; s.flows.push(newFlow(L.text, L.ts)); continue; }
+    if (!f) { f = newFlow('(지시 전 일)', L.ts); s.flows.push(f); }
+    if (L.ev === 'Stop') { f.done = L.ts; f.waiting = null; for (const n of f.nodes) n.running = 0; for (const t of f.team) if (!t.end) t.end = L.ts; continue; }
     if (L.ev === 'Notification') { f.waiting = L.text; continue; }
+    if (L.ev === 'PermissionRequest') { f.waiting = `허락 기다림 — ${L.label || L.tool}`; f.perm = true; continue; }
+    if (L.ev === 'SubagentStart') { f.team.push({ agent: L.agent || '', type: L.atype, start: L.ts, end: null, count: 0, errors: 0, labels: [] }); continue; }
+    if (L.ev === 'SubagentStop') { const t = [...f.team].reverse().find((x) => !x.end && (!L.agent || x.agent === L.agent)); if (t) t.end = L.ts; continue; }
+    if (L.ev === 'TaskCreated') { if (!f.tasks.some((t) => t.id === L.task)) f.tasks.push({ id: L.task, subject: L.subject, done: false }); continue; }
+    if (L.ev === 'TaskCompleted') { const t = f.tasks.find((x) => x.id === L.task); if (t) t.done = true; else f.tasks.push({ id: L.task, subject: L.subject, done: true }); continue; }
+    if (L.agent) { // 보조 에이전트 안의 도구 → 그 곁가지에 셈(본 흐름 칸에는 안 넣음)
+      let t = [...f.team].reverse().find((x) => x.agent === L.agent);
+      if (!t) { t = { agent: L.agent, type: '팀', start: L.ts, end: null, count: 0, errors: 0, labels: [] }; f.team.push(t); }
+      if (L.ev === 'PreToolUse') { t.count++; if (L.label && !t.labels.includes(L.label)) t.labels.push(L.label); }
+      if (L.ev === 'PostToolUseFailure') t.errors++;
+      if (L.file && L.ev === 'PostToolUse' && !f.files.includes(L.file)) f.files.push(L.file);
+      continue;
+    }
     const kind = kindOf(L.tool);
     let n = f.nodes[f.nodes.length - 1];
     if (L.ev === 'PreToolUse') {
-      if (!n || n.kind !== kind) { n = { kind, count: 0, labels: [], errors: [], running: 0, start: L.ts, end: L.ts }; f.nodes.push(n); }
-      n.count++; n.running++; n.end = L.ts; f.waiting = null;
+      if (!n || n.kind !== kind) { n = newNode(kind, L.ts); f.nodes.push(n); }
+      n.count++; n.running++; n.end = L.ts; f.waiting = null; f.perm = false;
       if (L.label && !n.labels.includes(L.label)) n.labels.push(L.label);
+      n.items.push({ id: L.id, label: L.label || L.tool, cmd: L.cmd, start: L.ts, end: null, ms: null, err: null });
+      if (n.items.length > MAX_ITEMS) n.items.shift();
     } else {
       const m = [...f.nodes].reverse().find((x) => x.kind === kind && x.running > 0) || n;
       if (!m) continue;
-      m.running = Math.max(0, m.running - 1); m.end = L.ts;
-      if (L.ev === 'PostToolUseFailure') m.errors.push(`${L.label || L.tool}: ${L.err || '실패'}`);
+      m.running = Math.max(0, m.running - 1); m.end = L.ts; f.waiting = null; f.perm = false;
+      const it = (L.id && m.items.find((x) => x.id === L.id)) || [...m.items].reverse().find((x) => !x.end);
+      if (it) { it.end = L.ts; it.ms = L.ms ?? (new Date(L.ts) - new Date(it.start)); }
+      if (L.ev === 'PostToolUseFailure') { m.errors.push(`${L.label || L.tool}: ${L.err || '실패'}`); if (it) it.err = L.err || '실패'; }
+      if (L.file && L.ev === 'PostToolUse' && !f.files.includes(L.file)) f.files.push(L.file);
     }
   }
   return [...sessions.values()].sort((a, b) => (a.last < b.last ? 1 : -1));
@@ -127,7 +172,11 @@ function flowHtml(f, now) {
   });
   const head = `<div class="node first"><div class="nh"><span>💬 지시</span><em>${hm(f.start)}</em></div><div class="nl">${esc(f.text)}</div></div>`;
   const tail = `<div class="node last ${state[0]}"><div class="nh"><span>${state[1]}</span><em>${dur(f.start, f.done || now)}</em></div>${f.waiting ? `<div class="nl">${esc(f.waiting)}</div>` : ''}</div>`;
-  return `<section class="flow ${state[0]}"><div class="chain">${[head, ...nodes, tail].join('<span class="ar">→</span>')}</div></section>`;
+  const team = f.team.map((t) => `<span class="tm ${t.end ? 'done' : 'live'}${t.errors ? ' err' : ''}">👥 ${esc(t.type)} · ${t.count}${t.end ? ` · ${dur(t.start, t.end)}` : ' · 하는 중'}</span>`).join('');
+  const todo = f.tasks.length ? `<span class="tk">✅ 할 일 ${f.tasks.filter((t) => t.done).length}/${f.tasks.length}${(() => { const n = f.tasks.find((t) => !t.done); return n ? ` · ▶ ${esc(n.subject)}` : ''; })()}</span>` : '';
+  const files = f.files.length ? `<span class="fl">📄 바뀐 파일 ${f.files.slice(0, 6).map(esc).join(' · ')}${f.files.length > 6 ? ` 외 ${f.files.length - 6}` : ''}</span>` : '';
+  const extra = team || todo || files ? `<div class="ex">${team ? `<span class="br">↳</span>${team}` : ''}${todo}${files}</div>` : '';
+  return `<section class="flow ${state[0]}"><div class="chain">${[head, ...nodes, tail].join('<span class="ar">→</span>')}</div>${extra}</section>`;
 }
 
 /** 화면 HTML 한 장(자료를 품음 · 바깥 파일·인터넷 안 씀). */
@@ -154,6 +203,8 @@ main{padding:12px 14px}details{margin-bottom:14px}summary{cursor:pointer;color:v
 .nl{color:var(--sub);font-size:12px;margin-top:3px;overflow-wrap:anywhere}.nl i{display:block}.ne{color:var(--err);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
 .node.live:not(.last) .nh span::after{content:"";display:inline-block;width:8px;height:8px;margin-left:6px;border:2px solid var(--live);border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite}
 @keyframes r{to{transform:rotate(360deg)}}.empty{color:var(--sub)}
+.ex{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:8px;font-size:12px;color:var(--sub)}.br{color:var(--sub)}
+.tm{border:1px dashed var(--line);border-radius:999px;padding:1px 8px}.tm.live{border-color:var(--live);color:var(--live)}.tm.err{border-color:var(--err);color:var(--err)}
 </style></head><body><header><span class="dot"></span><h1>세션 지휘판</h1><small>${esc(project)} · ${hm(now)} 기준 · 보기만(지시·답은 채팅으로)</small></header>
 <main>${body}</main>
 <script>
