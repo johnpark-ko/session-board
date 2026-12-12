@@ -136,12 +136,15 @@ test('도우미 번호: 쓰는 중이면 다음 번호 · 쓴 번호를 적어 �
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-port-'));
   assert.equal(portOf(dir), hashPort(dir), '적힌 번호가 없으면 늘 같은 번호');
   assert.equal(nextPort(7799, 1), 7700, '끝 다음은 처음');
-  const first = hashPort(dir);
-  const busy = http.createServer(); await new Promise((ok) => busy.listen(first, '127.0.0.1', ok));
+  // 이 컴퓨터에서 이미 쓰는 번호(다른 도우미 등)와 겹치지 않게: 비어 있는 번호 하나를 잡아 '쓰는 중'으로 만들고 그 번호부터 켬
+  const tryListen = (srv, p) => new Promise((ok) => { srv.once('error', () => ok(false)); srv.listen(p, '127.0.0.1', () => ok(true)); });
+  const busy = http.createServer(); let first = 0;
+  for (let p = 7700; p <= 7799 && !first; p++) if (await tryListen(busy, p)) first = p;
+  assert.ok(first, '7700~7799 에 빈 번호가 하나는 있어야 시험할 수 있어요');
   let srv;
   try {
-    srv = await serve(dir, { idleMs: 60000 });
-    const p = srv.address().port; assert.notEqual(p, first, '쓰는 중인 번호는 건너뜀');
+    srv = await serve(dir, { port: first, idleMs: 60000 });
+    const p = srv.address().port; assert.notEqual(p, first, '쓰는 중인 번호는 건너뜀'); assert.ok(p >= 7700 && p <= 7799);
     assert.equal(fs.readFileSync(portFile(dir), 'utf8'), String(p)); assert.equal(portOf(dir), p, '쓴 번호를 다음에 먼저');
     assert.equal(await ensureServer(dir, { spawnIt: false }), `http://127.0.0.1:${p}/`, '옮긴 번호에서도 찾음');
   } finally { srv?.close(); busy.close(); fs.rmSync(dir, { recursive: true, force: true }); }

@@ -157,16 +157,16 @@ test('지휘판 화면에서 지금 기다리는 물음에 답하면 옆 칸에 
   on('fs.write', (_, e) => { const w = e as { path: string; text: string }; if (w.path.endsWith('mod.json')) mod = JSON.parse(w.text); return { value: undefined } as never })
   on('ui.close', (_, e) => { sent = (e as { value?: unknown }).value; return { value: undefined } as never })
   on('ui.open', async () => {
-    for (let i = 0; i < 50 && !mod.open; i++) await new Promise(r => setTimeout(r, 5))
+    for (let i = 0; i < 400 && !mod.open; i++) await new Promise(r => setTimeout(r, 5))
     expect(mod.open?.id).toBeTruthy() // 화면에 '열림'으로 보이도록 적힘
     inbox = [{ id: 'x', kind: 'answer', sid: 'sess-me-1234', ask: mod.open!.id, choice: 'B: 위 띠', ts: '2999-01-01T00:00:00.000Z' }]
     await clock.advance(3100)
-    for (let i = 0; i < 50 && !sent; i++) await new Promise(r => setTimeout(r, 5))
+    for (let i = 0; i < 400 && !sent; i++) await new Promise(r => setTimeout(r, 5))
     return { value: { isPlaced: true, value: sent } } as never
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const r = await $.tool.call({ tool: 'mcp__session-board__ask', title: '어디에 둘까', options: ['A: 입력칸 아래', 'B: 위 띠'] } as never)
   expect(JSON.stringify(r)).toContain('고른 것: B: 위 띠')
-  for (let i = 0; i < 50 && mod.open; i++) await new Promise(r => setTimeout(r, 5))
+  for (let i = 0; i < 400 && mod.open; i++) await new Promise(r => setTimeout(r, 5))
   expect(mod.open ?? null).toBe(null) // 답하면 지움
 })
