@@ -8,13 +8,24 @@
 - 윈도우: Claude Code 가 쓰는 **Git for Windows**(이미 Claude Code 를 쓰고 있으면 깔려 있음).
 
 ## 깔기(윈도우·맥 같음 · 로그인 필요 없음)
-Claude 데스크톱 앱 Code 탭(또는 터미널 `claude`)의 입력칸에:
-1. `/plugin marketplace add johnpark-ko/session-board`
-2. `/plugin install session-board@qip-session-board`
-3. 세션을 새로 열어요(훅은 새 세션부터 동작).
+**터미널**(윈도우 PowerShell · 맥 터미널)에서:
+```
+claude plugin marketplace add johnpark-ko/session-board
+claude plugin install session-board@qip-session-board
+```
+(터미널 `claude` 안이라면 `/plugin marketplace add johnpark-ko/session-board` → `/plugin install session-board@qip-session-board`.)
+**데스크톱 앱**에서는 입력칸 옆 **+ → 플러그인** → 마켓 더하기에 `johnpark-ko/session-board` → session-board 더하기. (앱 Code 탭 입력칸에서는 `/plugin` 이 돌지 않아요.)
+그다음 세션을 새로 열어요(훅·입력칸 위 한 줄은 새 세션부터).
 
 ## 새 판 받기
-`/plugin marketplace update qip-session-board` → `/plugin` 에서 session-board 업데이트 → 새 세션.
+- **저절로 받기 켜기(한 번만 · 추천)**: 남이 만든 마켓은 저절로 받기가 처음에 꺼져 있어요. 터미널 `claude` 에서 `/plugin` → 마켓(Marketplaces) → qip-session-board → 자동 업데이트 켜기. 그 뒤로는 Claude 를 켤 때 새 판을 받아요.
+- **바로 받기**: 터미널에서
+  ```
+  claude plugin marketplace update qip-session-board
+  claude plugin update session-board@qip-session-board
+  ```
+  → 세션을 새로 열거나 그 세션에 `/reload-plugins`.
+- 깔린 판 보기: `claude plugin list`(입력칸 위 '📊 세션 지휘판' 한 줄은 0.2.0 부터).
 
 ## 쓰기
 - 입력칸에 `/session-board:open` (또는 "세션 지휘판 열어 줘") → 인앱 브라우저에 흐름이 떠요. 몇 초마다 저절로 새로 고침.
