@@ -48,7 +48,8 @@ export function flowOf(s, f, i, now) {
 /** api/state — 지휘판 화면이 한 번에 읽는 자료. */
 export function stateOf(sessions, { project = '', name = '', mod = {}, now = new Date().toISOString() } = {}) {
   const flows = [];
-  for (const s of sessions) s.flows.forEach((f, i) => flows.push({ ...flowOf(s, f, i, now), _f: f }));
+  const topics = mod.topics || {}; // 자동 분류(대표 q08 B): 작은 모델이 붙인 주제를 흐름 이름 앞에
+  for (const s of sessions) s.flows.forEach((f, i) => { const fl = flowOf(s, f, i, now); const t = topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; flows.push({ ...fl, _f: f }); });
   flows.sort((a, b) => (a.first < b.first ? 1 : -1));
   const asks = Array.isArray(mod.asks) ? mod.asks : [];
   const inFlow = (fl, ts) => ts >= fl.first && (!fl.ended || ts <= fl.ended);

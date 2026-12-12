@@ -1,5 +1,5 @@
 // 세션 지휘판 — 입력칸 위 한 줄(대표 q210 A): 지금 상태 + [지휘판 보기] 단추.
-// 단추를 누르면 보기 도우미를 켜고 기본 브라우저(크롬 등)로 바로 엶(대표 q17 A) — 안 되면 /session-board:open(인앱 브라우저).
+// 단추를 누르면 보기 도우미를 켜고 기본 브라우저(크롬 등)로 지휘판 화면을 바로 엶(대표 q17 A · q21 B · q25 A) — 안 되면 /session-board:open(인앱 브라우저).
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -192,15 +192,6 @@ export const register: Register = on => {
             const r = await $.process.run(['node', `${$.plugin.root}/bin/sb.mjs`, 'browser'], { timeoutMs: 15000 }).catch(() => null)
             if (r && r.exitCode === 0) $.ui.toast('세션 지휘판을 브라우저로 열었어요')
             else await $.command.run({ command: 'session-board:open' })
-          }}
-        />
-        <Button
-          key="three"
-          label="세 칸"
-          onPress={async () => {
-            // 대표 n0017 Q1 B: 지금 세 칸 화면도 남겨 두고 둘 다 열 수 있게
-            const r = await $.process.run(['node', `${$.plugin.root}/bin/sb.mjs`, 'browser', 'three'], { timeoutMs: 15000 }).catch(() => null)
-            if (!r || r.exitCode !== 0) await $.command.run({ command: 'session-board:open' })
           }}
         />
         <Button key="hide" label="숨기기" onPress={() => update($, isHidden, () => true)} />

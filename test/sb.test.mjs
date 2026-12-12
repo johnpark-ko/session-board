@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { entryOf, buildFlows, renderHtml, record, kindOf, labelOf, sysKindOf, mask, docKind, optionsOf, topicKey, serve, readMod, browserCommand } from '../session-board/bin/sb.mjs';
+import { entryOf, buildFlows, record, kindOf, labelOf, sysKindOf, mask, docKind, optionsOf, topicKey, serve, readMod, browserCommand } from '../session-board/bin/sb.mjs';
+import { stateOf } from '../session-board/bin/command-api.mjs';
 
 const SB = fileURLToPath(new URL('../session-board/bin/sb.mjs', import.meta.url));
 const T = (i) => `2026-12-12T03:00:${String(i).padStart(2, '0')}.000Z`;
@@ -37,25 +38,17 @@ test('지시 하나 = 흐름 하나 · 같은 종류는 한 칸 · 실패·기�
   assert.deepEqual(a.nodes.map((n) => [n.kind, n.count]), [['read', 2], ['run', 1]]);
   assert.match(a.nodes[1].errors[0], /1 failed/); assert.ok(a.done);
   assert.equal(b.done, null); assert.equal(b.waiting, '허락이 필요해요');
-  const html = renderHtml([s], { project: 'app', now: T(11) });
-  assert.match(html, /로그인 고쳐 줘/); assert.match(html, /✗ 시험: 1 failed/); assert.match(html, /허락·답 기다림/);
-  assert.doesNotMatch(html, /https?:\/\//, '인터넷에서 아무것도 안 불러옴');
 });
 
-test('글은 HTML 로 새지 않음(지시 글에 태그)', () => {
-  const [s] = buildFlows([entryOf({ session_id: 'x', hook_event_name: 'UserPromptSubmit', prompt: '<script>alert(1)</script>' }, T(1))]);
-  assert.doesNotMatch(renderHtml([s]), /<script>alert/);
-});
-
-test('훅처럼 부르면 폴더에 기록·화면 파일 · Node 하나로(서버 없음)', () => {
+test('훅처럼 부르면 폴더에 기록 · Node 하나로', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-'));
   const run = (args, input) => spawnSync(process.execPath, [SB, ...args], { input: JSON.stringify(input), env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, encoding: 'utf8' });
   const st = run(['start'], { session_id: 'abc', hook_event_name: 'SessionStart', source: 'startup' });
-  assert.equal(st.status, 0); assert.match(st.stdout, /세션 지휘판\] 켜져 있어요/); assert.match(st.stdout, /file:\/\//);
+  assert.equal(st.status, 0); assert.match(st.stdout, /세션 지휘판\] 켜져 있어요/); assert.match(st.stdout, /sb\.mjs" open/);
   run(['record'], { session_id: 'abc', hook_event_name: 'UserPromptSubmit', prompt: '안녕' });
-  const html = fs.readFileSync(path.join(dir, '.claude', 'session-board', 'board.html'), 'utf8');
-  assert.match(html, /안녕/); assert.match(html, /location\.reload/);
-  const r = run(['render'], {}); assert.match(r.stdout.trim(), /^file:\/\/.*board\.html$/);
+  const lines = fs.readFileSync(path.join(dir, '.claude', 'session-board', 'events.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x));
+  assert.equal(lines.at(-1).text, '안녕');
+  assert.ok(!fs.existsSync(path.join(dir, '.claude', 'session-board', 'board.html')), '옛 세 칸 화면 파일은 안 만듦(대표 q25 A)');
   assert.equal(record(dir, { hook_event_name: 'Unknown' }), null);
 });
 
@@ -76,7 +69,7 @@ test('보기 도우미: 이 컴퓨터 안에서만 화면 한 장 · 다른 길�
   const { address, port } = srv.address();
   assert.equal(address, '127.0.0.1');
   const u = `http://127.0.0.1:${port}`;
-  const r = await fetch(u + '/'); assert.equal(r.status, 200); assert.match(await r.text(), /세션 지휘판/);
+  const r = await fetch(u + '/', { redirect: 'manual' }); assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/command/', '화면은 지휘판 화면 하나');
   assert.equal((await fetch(u + '/../etc/passwd')).status, 404);
   assert.equal((await fetch(u + '/events.jsonl')).status, 404, '기록 파일은 안 줌');
   assert.equal(await ensureServer(dir, { port, spawnIt: false }), `${u}/`, '켜진 도우미는 그대로 씀');
@@ -107,8 +100,6 @@ test('알림·보조 세션 보고·슬래시 명령은 지시로 세지 않음 
   assert.equal(f.done, null, '알림이 오면 그 흐름이 다시 일함');
   assert.deepEqual(f.nodes.map((n) => [n.kind, n.count]), [['team', 1], ['sys', 2]]);
   assert.deepEqual(f.nodes[1].labels, ['할 일 알림', '보조 세션 보고']);
-  assert.match(renderHtml([s], { project: 'app', now: T(6) }), /🔔 알림·보고/);
-  assert.equal((renderHtml([s], { project: 'app', now: T(6) }).match(/💬 지시/g) || []).length, 2);
 });
 
 test('비밀처럼 보이는 글은 가림', () => {
@@ -145,25 +136,7 @@ test('팀 곁가지 · 할 일 · 허락 기다림 · 바뀐 파일 · 칸 자�
   assert.equal(g.waiting, null, '허락 뒤 일이 이어지면 기다림이 풀림');
 });
 
-test('세 칸 화면: 목록 · 흐름/시간표 · 자세히 · 맨 위 띠', () => {
-  const h = (ev, x = {}) => ({ session_id: 's1', hook_event_name: ev, ...x });
-  const L = [
-    entryOf(h('UserPromptSubmit', { prompt: '끝난 일' }), T(1)), entryOf(h('Stop'), T(2)),
-    entryOf(h('UserPromptSubmit', { prompt: '하는 일' }), T(3)),
-    entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'PASSWORD=hunter2 npm test', description: '시험' } }), T(4)),
-    entryOf(h('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'b', tool_input: { description: '시험' }, error: '1 failed' }), T(5)),
-    entryOf(h('PermissionRequest', { tool_name: 'Bash', tool_input: { description: '빌드 지우기' } }), T(6)),
-  ];
-  const html = renderHtml(buildFlows(L), { project: 'app', now: T(7) });
-  assert.match(html, /class="cols"/); assert.match(html, /class="lst"/); assert.match(html, /class="side"/);
-  assert.match(html, /class="banner b-wait"/); assert.match(html, /허락 기다림 — 빌드 지우기/);
-  assert.match(html, /class="vtime"/); assert.match(html, /data-v="time"/);
-  assert.match(html, /PASSWORD=●●●/); assert.doesNotMatch(html, /hunter2/);
-  assert.ok(html.indexOf('하는 일') < html.indexOf('끝난 일'), '하는 중인 지시가 목록 위');
-  assert.doesNotMatch(renderHtml(buildFlows(L.slice(0, 2)), { now: T(3) }), /class="banner b-wait"/, '기다리는 것 없으면 기다림 띠 없음');
-});
-
-test('문서·시안 기록 · 주제 묶음 · 대화 · 대표 확인 결과 · 타임라인 단추', () => {
+test('문서·시안 기록 · 주제 · 대화 · 대표 확인 결과 → 지휘판 자료', () => {
   assert.equal(docKind('docs/design/a.html'), 'mock'); assert.equal(docKind('docs/a.md'), 'doc'); assert.equal(docKind('../x.md'), ''); assert.equal(docKind('src/a.js'), '');
   assert.deepEqual(optionsOf('<meta name="board-options" content="A: 세 칸 | B: 두 칸">'), ['A: 세 칸', 'B: 두 칸']);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-doc-'));
@@ -177,56 +150,21 @@ test('문서·시안 기록 · 주제 묶음 · 대화 · 대표 확인 결과 �
   assert.deepEqual(f.docs.map((d) => [d.path, d.kind]), [['docs/design/a.html', 'mock'], ['docs/plan.md', 'doc']]);
   assert.equal(f.reply, '시안 두 개를 만들었어요.');
   const mod = { topics: { [topicKey('화면 시안 만들어 줘')]: '화면 시안' }, asks: [{ ts: T(3), title: '올릴까요', checks: ['글자 크기'], marks: ['ok'], options: ['A: 올리기'], pick: 0, answer: 'A' }] };
-  const html = renderHtml(buildFlows(L), { project: 'app', now: T(5), mod, mockOptions: { 'docs/design/a.html': ['A: 세 칸'] } });
-  assert.match(html, /class="grp" data-g="화면 시안"/, '왼쪽 목록이 주제로 묶임');
-  assert.match(html, /data-doc="docs\/design\/a.html"/); assert.match(html, /data-kind="mock"/); assert.match(html, /data-doc="docs\/plan.md"/);
-  assert.match(html, /시안 두 개를 만들었어요/, '대화 칸에 Claude 답');
-  assert.match(html, /글자 크기/, '대표 확인 결과가 자세히에');
-  assert.match(html, /data-v="tl"/); assert.match(html, /class="tld"/);
-  assert.match(html, /"docs\/design\/a.html":\["A: 세 칸"\]/);
-  assert.doesNotMatch(renderHtml(buildFlows(L), { now: T(5) }), /class="grp"/, '주제가 없으면 묶음 줄 없음');
+  const st = stateOf(buildFlows(L), { project: 'app', mod, now: T(5) });
+  assert.equal(st.flows[0].flow, '[화면 시안] 화면 시안 만들어 줘', '자동 분류 주제가 흐름 이름 앞에');
+  assert.equal(st.flows[0].steps.find((x) => x.mocks)?.mocks[0].mock, 'docs/design/a.html');
+  assert.equal(st.flows[0].steps.find((x) => x.docs)?.docs[0].refs[0], 'docs/plan.md');
+  assert.equal(st.notes[0].answer.text, '시안 두 개를 만들었어요.', '대화에 Claude 답');
+  assert.equal(st.questions[0].title, '올릴까요'); assert.match(st.questions[0].detail, /글자 크기/, '대표 확인 결과');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('도우미: 기록된 문서만 열림 · 시안 고르기는 inbox 에', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-srv-'));
-  const h = (ev, x = {}) => ({ session_id: 's1', hook_event_name: ev, ...x });
-  fs.mkdirSync(path.join(dir, 'docs/design'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'docs/design/a.html'), '<meta name="board-options" content="A: 하나|B: 둘"><p>시안</p>');
-  fs.writeFileSync(path.join(dir, 'docs/secret.md'), '비밀');
-  record(dir, h('UserPromptSubmit', { prompt: '시안' }), T(1));
-  record(dir, h('PostToolUse', { tool_name: 'Write', tool_use_id: 'w', tool_input: { file_path: path.join(dir, 'docs/design/a.html') } }), T(2));
-  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
-  try {
-    const r = await fetch(`${base}/doc?f=docs/design/a.html`); assert.equal(r.status, 200); assert.match(r.headers.get('content-security-policy'), /sandbox/);
-    assert.equal((await fetch(`${base}/doc?f=docs/secret.md`)).status, 404, '기록에 없는 문서는 안 열림');
-    assert.equal((await fetch(`${base}/doc?f=../etc/passwd`)).status, 404);
-    assert.match(await (await fetch(base + '/')).text(), /"A: 하나","B: 둘"/, '시안 고르기 보기가 화면에');
-    assert.equal((await fetch(`${base}/pick`, { method: 'POST', body: JSON.stringify({ file: 'docs/secret.md', option: 'A' }) })).status, 400);
-    assert.equal((await fetch(`${base}/pick`, { method: 'POST', body: JSON.stringify({ file: 'docs/design/a.html', option: '아무 말이나 시키기' }) })).status, 400, '시안에 없는 보기는 안 받음');
-    assert.equal((await fetch(`${base}/pick`, { method: 'POST', headers: { origin: 'http://evil.example' }, body: JSON.stringify({ file: 'docs/design/a.html', option: 'B: 둘' }) })).status, 403, '다른 페이지에서 온 것은 막음');
-    assert.equal((await fetch(`${base}/pick`, { method: 'POST', body: JSON.stringify({ file: 'docs/design/a.html', option: 'B: 둘' }) })).status, 204);
-    const inbox = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
-    assert.equal(inbox.length, 1); assert.equal(inbox[0].option, 'B: 둘'); assert.ok(inbox[0].id);
-    assert.deepEqual(readMod(dir), {});
-    assert.equal(inbox[0].sid, 's1', '고르기는 그 시안을 쓴 세션에');
-    const say = (body, headers = { origin: base }) => fetch(`${base}/say`, { method: 'POST', headers, body: JSON.stringify(body) });
-    assert.equal((await say({ sid: 's1', text: '버튼을 파랗게' })).status, 204);
-    assert.equal((await say({ sid: 's1', text: '몰래' }, {})).status, 403, 'Origin 없으면 막음');
-    assert.equal((await say({ sid: 's1', text: '몰래' }, { origin: 'http://evil.example' })).status, 403);
-    assert.equal((await say({ sid: 'nobody', text: '아무' })).status, 400, '모르는 세션은 안 받음');
-    assert.equal((await say({ sid: 's1', text: '   ' })).status, 400);
-    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
-    assert.deepEqual(box.slice(-1).map((x) => [x.kind, x.sid, x.text]), [['say', 's1', '버튼을 파랗게']]);
-    assert.match(await (await fetch(base + '/')).text(), /id="saytext"/, '대화 입력칸이 화면에');
-  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
 test('지휘판 보기 → 기본 브라우저(맥·윈도우·리눅스) · 우리 주소만', () => {
-  const u = 'http://127.0.0.1:7712/';
+  const u = 'http://127.0.0.1:7712/command/';
   assert.deepEqual(browserCommand(u, 'darwin'), ['open', [u]]);
   assert.deepEqual(browserCommand(u, 'win32'), ['rundll32', ['url.dll,FileProtocolHandler', u]]);
   assert.deepEqual(browserCommand(u, 'linux'), ['xdg-open', [u]]);
   assert.throws(() => browserCommand('https://evil.example/', 'darwin'));
-  assert.throws(() => browserCommand('http://127.0.0.1:7712/ & calc', 'win32'));
+  assert.throws(() => browserCommand('http://127.0.0.1:7712/command/ & calc', 'win32'));
+  assert.throws(() => browserCommand('http://127.0.0.1:7712/', 'darwin'), '옛 세 칸 주소는 없음');
 });
