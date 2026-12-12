@@ -153,6 +153,39 @@ test('도우미 번호: 쓰는 중이면 다음 번호 · 쓴 번호를 적어 �
   } finally { srv?.close(); busy.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// 대표 n0047: 업데이트 뒤 예전 판 도우미가 남아 예전 화면이 나오던 것 — 판 번호도 비교해 다르면 끄고 새로
+test('대표 n0047: 도우미 판 번호 — 같은 폴더라도 판이 다르면 예전 도우미를 끔 · 남의 부탁으로는 안 꺼짐', async () => {
+  const { parsePing, ensureServer, VERSION } = await import('../session-board/bin/sb.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-ver-'));
+  assert.equal(parsePing('session-board ' + path.resolve(dir), dir).version, '', '0.9.0 이전 답은 판 번호 없음');
+  assert.deepEqual(parsePing(`session-board ${path.resolve(dir)}\nv=1.2.3\npid=42`, dir), { version: '1.2.3', pid: 42 });
+  assert.equal(parsePing('session-board /somewhere/else', dir), null, '다른 폴더 도우미는 모른 척');
+  let srv;
+  try {
+    srv = await serve(dir, { idleMs: 60000 }); const p = srv.address().port;
+    assert.match(await (await fetch(`http://127.0.0.1:${p}/sb-ping`)).text(), new RegExp(`\\nv=${VERSION.replace(/\./g, '\\.')}\\n`));
+    assert.equal(await ensureServer(dir, { spawnIt: false }), `http://127.0.0.1:${p}/`, '같은 판이면 그대로 씀');
+    assert.equal((await fetch(`http://127.0.0.1:${p}/sb-quit`, { method: 'POST' })).status, 404, '열쇠 없는 끄기 부탁은 안 받음');
+    assert.equal(await ensureServer(dir, { spawnIt: false, version: '99.0.0' }), null, '판이 다르면 쓰지 않음');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(srv.listening, false, '예전 판 도우미는 꺼짐');
+    assert.match(fs.readFileSync(path.join(dir, '.claude/session-board/helper.log'), 'utf8'), /새 판이 부탁/);
+  } finally { srv?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('대표 n0047: 결과·문서에 수정 요청 단추 — 무엇에 대한 요청인지 붙여 보냄', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-fix-'));
+  const cmd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-fix-ui-'));
+  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><head></head><body></body>');
+  let srv; const old = process.env.SB_COMMAND_DIR; process.env.SB_COMMAND_DIR = cmd;
+  try {
+    srv = await serve(dir, { idleMs: 60000 }); const p = srv.address().port;
+    const html = await (await fetch(`http://127.0.0.1:${p}/command/`)).text();
+    assert.match(html, /id="sb-fix"/); assert.match(html, /✏️ 수정 요청 — "\+f\.dataset\.what/, '무엇에 대한 요청인지 글 앞에');
+    assert.match(html, /kind:"문서"/); assert.match(html, /kind:"결과"/);
+  } finally { if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; srv?.close(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cmd, { recursive: true, force: true }); }
+});
+
 // 대표 q29 A(0.7.0): 이 컴퓨터에서 될 수 있는 것은 다 — 열린 물음 · 다시 분류·옮기기 · 허락 기다림 · 보기 설정 · 모니터링 · 위 막대 · 일지
 test('0.7.0: 열린 물음 · 다시 분류·옮기기 · 허락 기다림 · 보기 설정 · 모니터링 · 위 막대 · 일지', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-070-'));
@@ -424,17 +457,17 @@ test('대표 q33: ＋ 세션 — 열린 세션에 부탁 · 새 세션이 나타
     const t = new Date().toISOString(), t0 = new Date(Date.now() - 5000).toISOString();
     fs.writeFileSync(modf, JSON.stringify({ lives: { olderses0001: t0, mainsess0001: t, gone0000001: '2000-01-01T00:00:00Z' } }));
     record(dir, { session_id: 'mainsess0001', hook_event_name: 'UserPromptSubmit', prompt: '하던 일' }, t0);
-    r = await post('session-new', { name: '로그인 화면', text: '로그인 고쳐 줘' }); assert.equal(r.status, 200); assert.match((await r.json()).info, /여는 중/);
+    r = await post('session-new', { name: '로그인 화면', text: '로그인 고쳐 줘' }); assert.equal(r.status, 200); assert.match((await r.json()).info, /카드를 눌러야 열려요/);
     const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8')).at(-1);
-    assert.equal(box.sid, 'mainsess0001', '가장 최근에 살아 있던 세션에'); assert.match(box.text, /새 세션 열기 도구[\s\S]*작업 이름\(제목\): 로그인 화면[\s\S]*첫 지시: 로그인 고쳐 줘/);
-    let st = await state(); assert.ok(st.notes.some((n) => /새 세션 '로그인 화면' 여는 중/.test(n.text)));
+    assert.equal(box.sid, 'mainsess0001', '가장 최근에 살아 있던 세션에'); assert.match(box.text, /제안 카드[\s\S]*작업 이름\(제목\): 로그인 화면[\s\S]*첫 지시: 로그인 고쳐 줘/);
+    let st = await state(); assert.ok(st.notes.some((n) => /새 세션 '로그인 화면' — 앱에 뜬 '새 세션' 카드를 눌러야 열려요/.test(n.text)));
     assert.ok(!JSON.stringify(st).includes('start_session') && !st.notes.some((n) => /\[지휘판 ＋ 세션\]/.test(n.text)), '부탁 글 원문·도구 이름은 화면에 없음');
     record(dir, { session_id: 'mainsess0001', hook_event_name: 'UserPromptSubmit', prompt: box.text }, new Date(Date.now() + 1000).toISOString());
     assert.ok((await state()).flows.some((x) => x.ask === "🪟 새 세션 '로그인 화면' 열기(지휘판에서 부탁)"), '받은 부탁은 쉬운 한 줄로');
     record(dir, { session_id: 'newsess00001', hook_event_name: 'UserPromptSubmit', prompt: '로그인 고쳐 줘' }, new Date(Date.now() + 2000).toISOString());
     st = await state();
     const f = st.flows.find((x) => x.ask === '로그인 고쳐 줘'); assert.match(f.flow, /^🪟 로그인 화면 · /); assert.equal(f.session, '로그인 화면');
-    assert.ok(!st.notes.some((n) => /여는 중/.test(n.text)), '나타나면 여는 중은 사라짐');
+    assert.ok(!st.notes.some((n) => /카드를 눌러야/.test(n.text)), '나타나면 안내는 사라짐');
     assert.ok(!st.flows.find((x) => x.ask === '하던 일').flow.startsWith('🪟'), '부탁한 세션은 이름이 안 붙음');
   } finally { srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; }
 });

@@ -393,8 +393,25 @@ export function readInbox(projectDir) { try { const l = JSON.parse(fs.readFileSy
 /** 화면 왼쪽 아래 작은 스위치 '자세히(개발용)'(대표 n0034): 켜면 도구 칸·도구 이름·명령·오류 원문까지 · 기본은 꺼짐. 바꾸면 화면을 다시 읽음. */
 export function devSwitch(on) {
   return `<button id="sb-dev" type="button" aria-pressed="${on}" title="켜면 도구 이름·명령·오류 원문까지 보여요(개발용)" style="position:fixed;left:10px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4b;background:${on ? '#2b3a55' : '#1b1e25'};color:${on ? '#cfe0ff' : '#9aa3b2'};cursor:pointer;opacity:.85">🛠 자세히 ${on ? '켜짐' : '꺼짐'}</button>`
-    + `<script>document.getElementById('sb-dev').onclick=function(){fetch('api/dev',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({on:${!on}})}).then(function(){location.reload()})}</script>` + NEW_SESSION_UI;
+    + `<script>document.getElementById('sb-dev').onclick=function(){fetch('api/dev',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({on:${!on}})}).then(function(){location.reload()})}</script>` + NEW_SESSION_UI + FIX_UI;
 }
+
+/** '✏️ 수정 요청'(대표 n0047): 문서를 열었거나 결과 노드를 골랐을 때만 보임 — 무엇에 대한 요청인지(문서 경로 · 그 지시의 결과)를 글 앞에 붙여 그 흐름의 세션에 보냄. 시안은 화면에 이미 있음. */
+const FIX_UI = '<button id="sb-fix" type="button" hidden style="position:fixed;left:10px;bottom:42px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2b14;color:#ffd9a0;cursor:pointer;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></button>'
+  + '<form id="sb-fixf" hidden style="position:fixed;left:10px;bottom:76px;z-index:60;width:320px;padding:12px;border-radius:10px;border:1px solid #3a3f4b;background:#1b1e25;color:#e6e8ee;font:13px system-ui,sans-serif;box-shadow:0 6px 24px #0008">'
+  + '<b id="sb-fixt">수정 요청</b><textarea name="text" rows="4" maxlength="1800" required placeholder="무엇을 어떻게 고쳐 달라고 할까요?" style="display:block;margin-top:8px;width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
+  + '<p id="sb-fixm" style="margin:6px 0;color:#b9bfcc;font-size:12px"></p><div style="display:flex;gap:6px;justify-content:flex-end"><button type="button" id="sb-fixx" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">닫기</button><button style="padding:4px 12px;border-radius:6px;border:0;background:#c98a2e;color:#fff">보내기</button></div></form>'
+  + '<script>(function(){var b=document.getElementById("sb-fix"),f=document.getElementById("sb-fixf"),t=document.getElementById("sb-fixt"),m=document.getElementById("sb-fixm"),cur=null,lastKey="",steps={};'
+  + 'function hv(k){var r=new RegExp("[#&]"+k+"=([^&]*)").exec(location.hash);return r?decodeURIComponent(r[1]):""}'
+  + 'function load(){fetch("api/state").then(function(r){return r.json()}).then(function(j){steps={};(j.flows||[]).forEach(function(fl){(fl.steps||[]).forEach(function(s){steps[fl.id+"|"+s.id]={label:s.label||"",ask:fl.ask||"",role:s.role,end:fl.steps[fl.steps.length-1]===s}})});tick()}).catch(function(){})}'
+  + 'function target(){var fl=hv("f"),st=hv("s"),dp=document.querySelector("section.dp"),fr=dp&&dp.querySelector("iframe");'
+  + 'if(dp&&fr){var u=decodeURIComponent((fr.getAttribute("src")||"").replace(/^(.*?\\/)?(api\\/)?doc\\/[^/]+\\//,"").replace(/[?#].*$/,""));return fl?{flow:fl,step:st,kind:"문서",what:"문서 "+u}:null}'
+  + 'var s=steps[fl+"|"+st];if(s&&s.end&&/^✅/.test(s.label))return{flow:fl,step:st,kind:"결과",what:"결과(지시: "+s.ask.slice(0,60)+")"};return null}'
+  + 'function tick(){var k=location.hash;if(k!==lastKey){lastKey=k;load()}cur=target();b.hidden=!cur;if(!f.hidden&&(!cur||cur.what!==f.dataset.what))f.hidden=true;if(cur){b.textContent="✏️ 수정 요청 · "+(cur.kind);b.title=cur.what}}'
+  + 'setInterval(tick,700);setInterval(load,15000);'
+  + 'b.onclick=function(){if(!cur)return;f.hidden=!f.hidden;m.textContent="";t.textContent="✏️ 수정 요청 — "+cur.what;f.dataset.flow=cur.flow;f.dataset.step=cur.step;f.dataset.what=cur.what;if(!f.hidden)f.text.focus()};document.getElementById("sb-fixx").onclick=function(){f.hidden=true};'
+  + 'f.onsubmit=function(e){e.preventDefault();m.textContent="보내는 중…";fetch("api/note",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({flow:f.dataset.flow,step:f.dataset.step,text:"✏️ 수정 요청 — "+f.dataset.what+"\\n"+f.text.value})})'
+  + '.then(function(r){return r.json().then(function(j){if(r.ok){m.textContent=j.info||"보냈어요";f.text.value=""}else m.textContent=j.error||"보내지 못했어요"})}).catch(function(){m.textContent="보내지 못했어요"})}})()</script>';
 
 /** '＋ 세션' 단추와 작은 칸(대표 q33): 작업 이름 · 첫 지시 → api/session-new. 화면 원본은 그대로 두고 도우미가 얹음. */
 const NEW_SESSION_UI = '<button id="sb-new" type="button" title="이 폴더에 열린 세션이 앱에 새 세션을 열어 줘요" style="position:fixed;left:118px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a5a8a;background:#1b2740;color:#cfe0ff;cursor:pointer">＋ 세션</button>'
@@ -420,7 +437,7 @@ export function liveSids(projectDir, now = Date.now()) {
 }
 /** '＋ 세션'(대표 q33): 열린 세션 Claude 에게 앱의 새 세션 열기를 부탁하는 말. */
 export function newSessionText(name, text) {
-  return `[지휘판 ＋ 세션] 사용자가 지휘판에서 새 세션을 열어 달라고 했어요. 앱의 새 세션 열기 도구로(이 폴더에서 · 사용자가 시킨 일 · 새로 시작) 아래 작업 이름을 제목으로, 첫 지시를 그대로 넘겨 새 세션을 열어 주세요. `
+  return `[지휘판 ＋ 세션] 사용자가 지휘판에서 새 세션을 열어 달라고 했어요. 이 말은 지휘판에서 자동으로 들어온 말이라 앱이 바로 열기를 거절해요 — 새 세션 열기 도구로 '제안 카드'(스스로 제안하는 방식 · 이 폴더에서 · 새로 시작)를 띄워 주세요. 아래 작업 이름을 제목으로, 첫 지시를 그대로 넘겨요. 사용자가 앱에서 그 카드를 누르면 열려요. `
     + `도구가 없거나 거절되면 그 까닭을 한 줄로 답해 주세요. 지금 하던 일은 그대로 이어가요.\n작업 이름(제목): ${name}\n첫 지시: ${text}`;
 }
 
@@ -445,7 +462,10 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (!hostOk(req.headers.host, srv.address().port)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('이 컴퓨터 주소(127.0.0.1)로만 열 수 있어요'); }
     bump();
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/sb-ping') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('session-board ' + path.resolve(projectDir)); }
+    if (u.pathname === '/sb-ping') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(`session-board ${path.resolve(projectDir)}\nv=${VERSION}\npid=${process.pid}`); } // 판 번호도(대표 n0047)
+    if (u.pathname === '/sb-quit' && req.method === 'POST' && req.headers['x-sb-quit'] === quitKey(projectDir)) { // 새 판이 예전 판을 끔(남의 페이지는 이 머리를 못 붙임)
+      helperLog(projectDir, `끔 — 새 판이 부탁(${VERSION} → ${String(req.headers['x-sb-version'] || '?').slice(0, 20)})`); res.writeHead(200); res.end('bye'); setTimeout(() => { srv.close(); srv.closeAllConnections?.(); if (process.argv[2] === 'serve') process.exit(0); }, 50); return;
+    }
     if (u.pathname === '/command' || u.pathname.startsWith('/command/')) return command(req, res, u);
     if (u.pathname === '/') { res.writeHead(302, { location: '/command/' }); return res.end(); } // 화면은 지휘판 화면 하나(대표 q25 A)
     res.writeHead(404); res.end();
@@ -561,7 +581,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
         if (!via) return [409, { error: '지금 이 폴더에 열린 Claude 세션이 없어요 — 앱에서 이 폴더로 세션을 하나 열면, 그 세션이 새 세션을 열어 줘요' }];
         const it = pushInbox(projectDir, { kind: 'say', sid: via, text: newSessionText(name, text) });
         patchOv(projectDir, (o) => { o.newSessions = [...(o.newSessions || []), { id: it?.id || String(Date.now()), name, text: text.slice(0, 200), via, at: new Date().toISOString() }].slice(-30); });
-        return [200, { ok: true, info: `'${name}' 세션을 여는 중 — 열린 세션 Claude 가 앱에 새 세션을 열면 지휘판에 그 이름으로 보여요(앱이 확인 카드를 띄우면 한 번 눌러 주세요)` }];
+        return [200, { ok: true, info: `'${name}' 새 세션 카드를 부탁했어요 — 앱에 뜬 '새 세션' 카드를 눌러야 열려요. 열리면 지휘판에 그 이름으로 보여요` }];
       });
     }
     if (sub === '/api/dev' && req.method === 'POST') { // '자세히(개발용)' 켜고 끄기(대표 n0034) — 기본은 꺼짐
@@ -622,14 +642,59 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
 }
 
 /** 이미 켜진 이 프로젝트 도우미가 있으면 그대로, 없으면 뒤에서 새로 켬 → 주소를 돌려줌. */
-export async function ensureServer(projectDir, { port, spawnIt = true } = {}) {
-  const ping = async (p) => { try { const r = await fetch(`http://127.0.0.1:${p}/sb-ping`, { signal: AbortSignal.timeout(800) }); return r.ok && (await r.text()) === 'session-board ' + path.resolve(projectDir); } catch { return false; } };
-  const at = async () => { for (const p of new Set(port ? [port] : [portOf(projectDir), hashPort(projectDir)])) if (await ping(p)) return `http://127.0.0.1:${p}/`; return null; };
-  let url = await at(); if (url || !spawnIt) return url;
+export async function ensureServer(projectDir, { port, spawnIt = true, version = VERSION } = {}) {
+  const ports0 = () => [...new Set(port ? [port] : [portOf(projectDir), hashPort(projectDir)])]; // 다시 읽음 — 새 도우미가 다른 번호를 portFile 에 적을 수 있음
+  const ports = ports0();
+  const at = async () => { for (const p of ports0()) { const x = await pingHelper(p, projectDir); if (x && x.version === version) return `http://127.0.0.1:${p}/`; } return null; };
+  let url = await at(); if (url) return url;
+  // 이 폴더의 도우미가 예전 판이면 끄고 새로 켬(대표 n0047 — 업데이트 뒤 예전 화면이 나오던 것)
+  for (const p of ports) { const x = await pingHelper(p, projectDir); if (x && x.version !== version) await stopOld(projectDir, p, x, version); }
+  if (!spawnIt) return null;
   const { spawn } = await import('node:child_process');
   spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], { cwd: projectDir, env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir }, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 150)); if ((url = await at())) return url; } // 도우미가 다른 번호를 썼으면 portFile 에 적혀 있음
   return null;
+}
+
+/** 도우미 판 번호(plugin.json). */
+export const VERSION = (() => { try { return JSON.parse(fs.readFileSync(fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version || '?'; } catch { return '?'; } })();
+const quitKey = (projectDir) => 'sb-' + hashPort(projectDir) + '-' + path.resolve(projectDir).length;
+/** /sb-ping 답 → { version, pid } (예전 판은 판 번호가 없어 version '') · 이 폴더 도우미가 아니면 null. */
+export function parsePing(text, projectDir) {
+  const [head, ...rest] = String(text).split('\n');
+  if (head !== 'session-board ' + path.resolve(projectDir)) return null;
+  const kv = Object.fromEntries(rest.map((l) => l.split('=')).filter((x) => x.length === 2));
+  return { version: kv.v || '', pid: Number(kv.pid) || 0 };
+}
+async function pingHelper(p, projectDir) { try { const r = await fetch(`http://127.0.0.1:${p}/sb-ping`, { signal: AbortSignal.timeout(800) }); return r.ok ? parsePing(await r.text(), projectDir) : null; } catch { return null; } }
+/** 그 번호에서 듣는 프로그램 번호(맥·리눅스 lsof · 윈도우 netstat). */
+async function listenerPid(p) {
+  const { execFileSync } = await import('node:child_process');
+  try {
+    if (process.platform === 'win32') { const out = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true }); const m = out.split(/\r?\n/).map((l) => l.trim().split(/\s+/)).find((c) => c[1] === `127.0.0.1:${p}` && /LISTEN/i.test(c[3] || '')); return m ? Number(m[4]) : 0; }
+    return Number(execFileSync('lsof', ['-nP', `-iTCP:${p}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim().split('\n')[0]) || 0;
+  } catch { return 0; }
+}
+/** 그 프로그램이 우리 도우미(sb.mjs serve)인지 — 남의 프로그램은 절대 끄지 않음. */
+async function isOurHelper(pid) {
+  const { execFileSync } = await import('node:child_process');
+  try {
+    const cmd = process.platform === 'win32'
+      ? execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`], { encoding: 'utf8', windowsHide: true })
+      : execFileSync('ps', ['-o', 'command=', '-p', String(Number(pid))], { encoding: 'utf8' });
+    return /sb\.mjs["']?\s+serve\b/.test(cmd);
+  } catch { return false; }
+}
+/** 예전 판 도우미 끄기: 새 판은 /sb-quit · 그 전 판은 번호로 찾아 우리 도우미일 때만 끔. 꺼질 때까지 잠깐 기다림. */
+async function stopOld(projectDir, p, x, version) {
+  try { await fetch(`http://127.0.0.1:${p}/sb-quit`, { method: 'POST', headers: { 'x-sb-quit': quitKey(projectDir), 'x-sb-version': version }, signal: AbortSignal.timeout(800) }); } catch {}
+  for (let i = 0; i < 10 && (await pingHelper(p, projectDir)); i++) await new Promise((r) => setTimeout(r, 100));
+  if (await pingHelper(p, projectDir)) {
+    const pid = x.pid || (await listenerPid(p));
+    if (pid && pid !== process.pid && (await isOurHelper(pid))) { try { process.kill(pid); } catch {} }
+    for (let i = 0; i < 20 && (await pingHelper(p, projectDir)); i++) await new Promise((r) => setTimeout(r, 100));
+  }
+  helperLog(projectDir, `예전 판 도우미(${x.version || '0.9.0 이전'}) ${(await pingHelper(p, projectDir)) ? '못 끔 — 다른 번호로 새로 켬' : '끔'} → ${version}`);
 }
 
 /** 주소를 이 컴퓨터의 기본 브라우저로 엶(맥 open · 윈도우 url.dll · 리눅스 xdg-open). 주소는 늘 우리 127.0.0.1 주소뿐. */

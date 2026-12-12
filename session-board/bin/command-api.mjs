@@ -174,7 +174,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
   });
   waitingNew.forEach((r, j) => { const fl = flows.filter((x) => x.sid === r.via).sort((a, b) => (a.first < b.first ? 1 : -1))[0];
     notes.push({ id: 'ns' + String(j + 1).padStart(3, '0'), at: r.at, flow: fl ? fl.id : null, step: fl ? fl.steps[fl.steps.length - 1].id : 's1', order: true, auto: false, read: true, readAt: r.at,
-      text: `🪟 새 세션 '${r.name}' 여는 중 — 이 세션 Claude 가 앱에 새 세션을 열면 지휘판에 그 이름으로 보여요(앱이 확인 카드를 띄우면 한 번 눌러 주세요)\n첫 지시: ${r.text}` }); });
+      text: `🪟 새 세션 '${r.name}' — 앱에 뜬 '새 세션' 카드를 눌러야 열려요(이 세션 Claude 가 카드를 띄워요). 열리면 지휘판에 그 이름으로 보여요\n첫 지시: ${r.text}` }); });
   const steps = flows.flatMap((x) => x.steps);
   const count = (st) => steps.filter((x) => x.status === st).length;
   // 맨 위 '내 차례'(대표 n0036): 답을 기다리는 질문·허락 — 그 흐름 끝 칸으로 가서 바로 답함
