@@ -15,6 +15,7 @@ const PANE = 'session-board-ask'
 const TOOL = 'mcp__session-board__ask'
 // 흐름 화면(sb.mjs)과 나누는 파일 — 작업 폴더 기준. mod.json 은 이 모드만 씀 · inbox.json 은 보기 도우미만 씀
 const MOD = '.claude/session-board/mod.json'
+const BAND_LOG = '.claude/session-board/band.log'
 const INBOX = '.claude/session-board/inbox.json'
 // 시안 고르기를 어디까지 전했는지(이 시각보다 뒤에 고른 것만 전함)
 const pickedUpTo = atom({ plugin: 'session-board', key: 'pickedUpTo' } as const, '' as string)
@@ -40,6 +41,16 @@ function patchMod($: EngineInterface, fn: (m: ModFile) => void) {
     await $.fs.write(MOD, JSON.stringify(m))
   }).catch(() => {})
   return chain
+}
+
+/** 모드 일지(대표 n0031 ①): 옆 칸 오류 등 — .claude/session-board/band.log 에 한 줄씩(최근 100줄). */
+async function logBand($: EngineInterface, text: string) {
+  try {
+    let old = ''
+    try { old = await $.fs.read(BAND_LOG) } catch {}
+    const lines = (old + `${new Date().toISOString()} ${text.replace(/\s+/g, ' ').slice(0, 400)}\n`).split('\n').filter(Boolean).slice(-100)
+    await $.fs.write(BAND_LOG, lines.join('\n') + '\n')
+  } catch {}
 }
 
 /** 사람이 누른 것 → Claude 가 읽을 한 줄씩. */
@@ -94,11 +105,17 @@ export const register: Register = on => {
     $.clock.every(3000, async () => {
       let list: Pick[] = []
       try { list = JSON.parse(await $.fs.read(INBOX)) as Pick[] } catch { return }
-      const since = await read($, pickedUpTo)
-      const fresh = list.filter(p => p && typeof p.ts === 'string' && p.ts > since).sort((x, y) => (x.ts < y.ts ? -1 : 1))
-      if (!fresh.length) return
-      await update($, pickedUpTo, () => fresh[fresh.length - 1]!.ts)
       const me = (await $.session.id()).slice(0, 12) // 기록(sb.mjs)과 같은 12자 — 같은 폴더의 다른 세션 것은 건너뜀
+      const since = await read($, pickedUpTo)
+      // 밀린 말(대표 n0031 ⑤): 세션이 없을 때 보낸 말은 켜기 전 것이라도 아직 아무도 안 전했으면 받음
+      let delivered: string[] = []
+      try { delivered = (JSON.parse(await $.fs.read(MOD)) as ModFile).delivered ?? [] } catch {}
+      const fresh = list.filter(p => p && typeof p.ts === 'string' && (p.ts > since || (p.queued && !delivered.includes(p.id)))).sort((x, y) => (x.ts < y.ts ? -1 : 1))
+      if (!fresh.length) return
+      const newest = fresh.reduce((m, p) => (p.ts > m ? p.ts : m), since)
+      await update($, pickedUpTo, () => newest)
+      const said = fresh.filter(p => p.kind === 'say' && (!p.sid || p.sid === me)).map(p => p.id)
+      if (said.length) await patchMod($, m => { m.delivered = [...(m.delivered ?? []), ...said].slice(-200) })
       for (const p of fresh) {
         if (p.sid && p.sid !== me) continue
         // 지휘판 안 대화(대표 q19 A): 사람이 화면에 쓴 말 그대로 · 시안 고르기는 알림 글로
@@ -131,16 +148,24 @@ export const register: Register = on => {
     const a: Ask = { id: e.tool_use_id, title: String(inp.title ?? '확인해 주세요').slice(0, 120), checks, marks: checks.map(() => null), options, pick: null }
     await update($, asking, () => a)
     await patchMod($, m => { m.open = { id: a.id, ts: new Date().toISOString(), title: a.title, checks, options } })
-    const r = await $.ui.open({ id: PANE, title: '⏸ 내 차례', wait: true })
-    await update($, asking, () => null)
-    await patchMod($, m => { if (m.open?.id === a.id) m.open = null })
+    // 옆 칸이 어떻게 끝나든(앱이 닫음·오류) Claude 에게는 오류가 아니라 '무슨 일이 있었는지' 글로 돌려줌(대표 n0031 ①) — 까닭은 band.log 에
+    let r: { isPlaced: boolean; value?: unknown }
+    try { r = await $.ui.open({ id: PANE, title: '⏸ 내 차례', wait: true }) as typeof r }
+    catch (err) {
+      await logBand($, `ask 옆 칸 오류: ${String((err as Error)?.message ?? err)}`)
+      r = { isPlaced: false }
+    }
+    finally {
+      await update($, asking, () => null)
+      await patchMod($, m => { if (m.open?.id === a.id) m.open = null })
+    }
     if (!r.isPlaced) return { result: { placed: false }, content: [{ type: 'text', text: '옆 칸을 띄울 수 없어요 — 채팅으로 물어 주세요.' }] }
     const v = r.value as Ask | undefined
     const ts = new Date().toISOString()
     await patchMod($, m => { m.asks = [...(m.asks ?? []), { ts, title: a.title, checks, marks: v ? v.marks : a.marks, options, pick: v ? v.pick : null, answer: v ? answerText(v) : '(답하지 않음)' }].slice(-100) })
     if (!v) return { result: { answered: false }, content: [{ type: 'text', text: '사용자가 답하지 않고 옆 칸을 닫았어요.' }] }
     return { result: { answered: true, marks: v.marks, pick: v.pick }, content: [{ type: 'text', text: answerText(v) }] }
-  })
+  }).catch(() => ({ result: { answered: false }, content: [{ type: 'text' as const, text: '옆 칸이 멈췄어요(오류는 아님) — 채팅으로 다시 물어 주세요.' }] }))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)

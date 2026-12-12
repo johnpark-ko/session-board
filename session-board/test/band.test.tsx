@@ -170,3 +170,43 @@ test('지휘판 화면에서 지금 기다리는 물음에 답하면 옆 칸에 
   for (let i = 0; i < 400 && mod.open; i++) await new Promise(r => setTimeout(r, 5))
   expect(mod.open ?? null).toBe(null) // 답하면 지움
 })
+
+test('밀린 말: 켜기 전에 밀어 둔 말도 아직 아무도 안 전했으면 한 번만 전하고 적어 둠(대표 n0031 ⑤)', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  const sent: string[] = []
+  let mod: { delivered?: string[] } = {}
+  const inbox = [
+    { id: 'q1', kind: 'say', sid: '', queued: true, text: '세션 없을 때 보낸 말', ts: '2000-01-01T00:00:00.000Z' },
+    { id: 'q0', kind: 'say', sid: '', queued: true, text: '이미 전한 말', ts: '2000-01-01T00:00:00.000Z' },
+    { id: 'old', kind: 'say', sid: 'sess-me-1234', text: '켜기 전 보통 말', ts: '2000-01-01T00:00:00.000Z' },
+  ]
+  mod.delivered = ['q0']
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-me-1234-rest' }) as never)
+  on('prompt.submit', (_, e) => { sent.push(e.text); return { text: e.text } as never })
+  on('model.complete', () => ({ value: { isAnswered: false, text: '', usage: {}, model: 'haiku' } }) as never)
+  on('fs.read', (_, e) => { const p = (e as { path: string }).path; return (p.endsWith('inbox.json') ? { value: JSON.stringify(inbox) } : p.endsWith('mod.json') ? { value: JSON.stringify(mod) } : { deny: 'ENOENT' }) as never })
+  on('fs.write', (_, e) => { const w = e as { path: string; text: string }; if (w.path.endsWith('mod.json')) mod = JSON.parse(w.text); return { value: undefined } as never })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3100)
+  for (let i = 0; i < 400 && !(mod.delivered ?? []).includes('q1'); i++) await new Promise(r => setTimeout(r, 5))
+  await clock.advance(3100)
+  expect(sent).toEqual(['세션 없을 때 보낸 말'])
+  expect(mod.delivered).toContain('q1')
+})
+
+test('옆 칸이 오류로 끝나도 Claude 에게는 오류가 아니라 글로 · band.log 에 까닭(대표 n0031 ①)', async ($, on) => {
+  let log = ''
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('fs.read', (_, e) => ((e as { path: string }).path.endsWith('band.log') && log ? { value: log } : { deny: 'ENOENT' }) as never)
+  on('fs.write', (_, e) => { const w = e as { path: string; text: string }; if (w.path.endsWith('band.log')) log = w.text; return { value: undefined } as never })
+  on('ui.open', () => { throw new Error('창이 없어요') })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r = await $.tool.call({ tool: 'mcp__session-board__ask', title: '어디?', options: ['A: 왼쪽', 'B: 오른쪽'] } as never)
+  const t = JSON.stringify(r)
+  expect(t).not.toContain('isError')
+  expect(t).toContain('채팅으로')
+  expect(log).toContain('ask 옆 칸 오류')
+})

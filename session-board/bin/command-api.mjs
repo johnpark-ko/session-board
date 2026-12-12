@@ -17,11 +17,13 @@ export function flowOf(s, f, i, now) {
   let prev = head;
   for (const node of f.nodes) {
     const k = KINDS[node.kind] || KINDS.etc; const running = node.running > 0 && !f.done;
-    const status = node.errors.length ? (running ? 'running' : 'failed') : running ? 'running' : 'done';
+    // 한 번 실패가 있어도 뒤에 다시 해서 되면 '끝'(대표 n0031 ③): 그 칸의 마지막 것이 실패일 때만 '실패' · 실패 수는 그대로 보임
+    const lastErr = !!node.items[node.items.length - 1]?.err;
+    const status = running ? 'running' : lastErr ? 'failed' : 'done';
     const tools = new Map(); for (const it of node.items) { const t = tools.get(it.label) || { name: it.label, count: 0, fails: 0, first: it.start }; t.count++; if (it.err) t.fails++; tools.set(it.label, t); }
     prev = add(mk({ id: sid(), label: `${k.icon} ${k.name}${node.count > 1 ? ` ${node.count}` : ''}`, team: node.kind === 'sys' ? 'system' : 'lead', role: 'lead', start: node.start, end: running ? null : node.end, fin: running ? null : status, status,
       title: cut(node.labels.join(' · '), 120), summary: node.errors.length ? node.errors.join('\n') : node.labels.join(' · '), toolCount: node.count, toolFails: node.errors.length, tools: [...tools.values()],
-      log: [{ ts: node.start, kind: 'start', team: 'lead', title: cut(node.labels[0] || k.name, 80) }, ...(running ? [] : [{ ts: node.end, kind: node.errors.length ? 'fail' : 'done', team: 'lead', summary: cut(node.errors[0] || node.labels.join(' · '), 160) }])] }), prev);
+      log: [{ ts: node.start, kind: 'start', team: 'lead', title: cut(node.labels[0] || k.name, 80) }, ...(running ? [] : [{ ts: node.end, kind: lastErr ? 'fail' : 'done', team: 'lead', summary: cut(node.errors[0] || node.labels.join(' · '), 160) }])] }), prev);
   }
   for (const d of f.docs || []) { // 이 흐름이 쓴 문서·시안 → 그때 일하던 칸(없으면 끝 칸 앞 마지막 칸)에 걸기
     const work = steps.filter((x) => x.role === 'lead');
@@ -37,21 +39,31 @@ export function flowOf(s, f, i, now) {
       log: [{ ts: t.start, kind: 'start', team: t.type }, ...(t.end ? [{ ts: t.end, kind: 'done', team: t.type }] : [])] }), head);
   }
   const waitingNow = f.waiting && !f.done;
-  add(mk({ id: sid(), label: f.done ? '끝 · Claude 답' : waitingNow ? '⏸ 내 차례' : '하는 중', team: 'ceo', role: 'ceo', start: f.done || f.start, end: f.done, fin: f.done ? 'done' : null,
+  add(mk({ id: sid(), label: f.done ? '✅ 결과 · Claude 답' : waitingNow ? '⏸ 내 차례' : '⏳ 하는 중', team: 'ceo', role: 'ceo', start: f.done || f.start, end: f.done, fin: f.done ? 'done' : null,
     status: f.done ? 'done' : waitingNow ? 'waiting' : 'running', title: f.done ? cut(f.reply || '끝', 120) : waitingNow ? cut(f.waiting, 120) : '', summary: f.reply || f.waiting || '',
     log: f.done ? [{ ts: f.done, kind: 'done', team: 'ceo', summary: cut(f.reply, 200) }] : [] }), prev);
-  const failed = f.nodes.some((x) => x.errors.length);
-  return { id, flow: cut(f.text, 60) || '(지시 전 일)', status: f.done ? (failed ? 'failed' : 'done') : 'running', first: f.start, last: f.done || steps.reduce((a, x) => (x.end && x.end > a ? x.end : a), f.start),
+  // 지시 전체는 Claude 가 답을 마쳤으면 '끝' — 중간 실패 한 번으로 '실패'가 되지 않음(대표 n0031 ③). 끝나기 전 마지막 일 칸이 실패면 '막힘'
+  const lastWork = steps.filter((x) => x.role === 'lead').pop();
+  const status = f.done ? 'done' : waitingNow ? 'waiting' : lastWork?.status === 'failed' ? 'failed' : 'running';
+  return { id, flow: cut(f.text, 60) || '(지시 전 일)', status, first: f.start, last: f.done || steps.reduce((a, x) => (x.end && x.end > a ? x.end : a), f.start),
     ended: f.done, ask: f.text, teams: [...new Set(steps.map((x) => x.team))], steps, edges, log: log.sort((a, b) => (a.ts < b.ts ? -1 : 1)), tokens: 0, uid: 'F' + id, sid: s.sid, docs: f.docs };
 }
 
 /** api/state — 지휘판 화면이 한 번에 읽는 자료. */
-export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, now = new Date().toISOString() } = {}) {
+export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, inbox = [], now = new Date().toISOString() } = {}) {
   const flows = [];
+  // 밀린 말(대표 n0031 ⑤): 세션이 없어 아직 Claude 에게 안 간 말 → 맨 위 '📮 밀린 말' 흐름 하나(기다림)로 보임
+  const done = new Set(Array.isArray(mod.delivered) ? mod.delivered : []);
+  const queued = inbox.filter((x) => x && x.queued && x.kind === 'say' && !done.has(x.id));
+  if (queued.length) {
+    const qf = { text: `📮 밀린 말 ${queued.length}개 — 이 폴더에서 Claude 세션을 열면 전해져요`, start: queued[0].ts, nodes: [], team: [], tasks: [], files: [], docs: [], reply: '', done: null, waiting: '받을 세션을 기다리는 중' };
+    const fl = flowOf({ sid: 'queue000' }, qf, 0, now); fl.sid = ''; fl.queued = queued.map((x) => ({ id: x.id, at: x.ts, text: x.text }));
+    flows.push({ ...fl, _f: { ...qf, reply: '' } });
+  }
   const topics = mod.topics || {}; // 자동 분류(대표 q08 B): 작은 모델이 붙인 주제를 흐름 이름 앞에
   const ovTopics = ov.topics || {}, ovMoves = ov.moves || {}; // 화면에서 다시 분류·옮기기(대표 q29 A) — 도우미가 overrides.json 에 적음
   for (const s of sessions) s.flows.forEach((f, i) => { const fl = flowOf(s, f, i, now); const t = ovTopics[fl.id] || topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; flows.push({ ...fl, _f: f }); });
-  flows.sort((a, b) => (a.first < b.first ? 1 : -1));
+  flows.sort((a, b) => (!!b.queued - !!a.queued) || (a.first < b.first ? 1 : -1)); // 밀린 말은 늘 맨 위
   const asks = Array.isArray(mod.asks) ? mod.asks : [];
   const inFlow = (fl, ts) => ts >= fl.first && (!fl.ended || ts <= fl.ended);
   const questions = [], answers = {};
@@ -70,7 +82,9 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
       status: 'open', createdAt: o.ts, closedAt: null, flow: fl ? fl.id : null, step: null, node: fl ? { flow: fl.id, step: fl.steps[fl.steps.length - 1].id, by: 'explicit' } : null });
   }
   const notes = [], noteAnswers = {};
+  for (const fl of flows.filter((x) => x.queued)) fl.queued.forEach((q, j) => notes.push({ id: 'nq' + String(j + 1).padStart(3, '0'), at: q.at, flow: fl.id, step: 's1', order: true, auto: false, text: `${q.text}\n\n(아직 Claude 에게 안 감 — 세션을 기다리는 중)`, read: true, readAt: q.at }));
   flows.forEach((fl, i) => { // 지시 = 대표 말(대화) · Claude 마지막 답 = 그 말의 답 — 화면은 흐름 번호(id)로 찾음(대표 n0018)
+    if (fl.queued) return;
     const nid = 'n' + String(flows.length - i).padStart(4, '0');
     const moved = ovMoves[fl.id] && fl.steps.find((x) => x.label === ovMoves[fl.id] || x.id === ovMoves[fl.id]); // 화면에서 옮긴 칸
     const step = moved ? moved.id : fl._f.reply ? fl.steps[fl.steps.length - 1].id : 's1'; // 답이 있으면 '끝 · Claude 답' 칸에, 아직이면 지시 칸에
@@ -79,7 +93,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
   });
   const steps = flows.flatMap((x) => x.steps);
   const count = (st) => steps.filter((x) => x.status === st).length;
-  const waiting = flows.filter((x) => x._f.waiting && !x.ended).map((x) => ({ flow: x.id, title: x.flow, step: x.steps[x.steps.length - 1].id, label: x._f.waiting, since: x.last }));
+  const waiting = flows.filter((x) => x._f.waiting && !x.ended && !x.queued).map((x) => ({ flow: x.id, title: x.flow, step: x.steps[x.steps.length - 1].id, label: x._f.waiting, since: x.last }));
   const out = flows.map(({ _f, ...x }) => x);
   return {
     now, project: { id: project, name: name || project, pno: '세션' },

@@ -25,7 +25,7 @@ test('세션 기록 → 지휘판 흐름: 지시 → 일 칸 → 팀 곁가지 �
   const st = stateOf(buildFlows(L), { project: 'app', mod: { asks: [{ ts: T(6), title: '확인', checks: ['빨간 글'], marks: ['ok'], options: ['A: 예'], pick: 0, answer: '1 맞음' }] }, now: T(9) });
   assert.equal(st.project.id, 'app');
   const f = st.flows[0];
-  assert.equal(f.ask, '로그인 고쳐 줘'); assert.equal(f.status, 'failed');
+  assert.equal(f.ask, '로그인 고쳐 줘'); assert.equal(f.status, 'done', 'Claude 가 답을 마쳤으면 끝 — 중간 실패로 전체 실패 아님(대표 n0031 ③)');
   assert.deepEqual(f.steps.map((s) => s.role), ['directive', 'lead', 'lead', 'team', 'ceo']);
   assert.equal(f.steps[2].status, 'failed'); assert.equal(f.steps[2].toolFails, 1);
   assert.equal(f.steps.at(-1).title, '고쳤어요');
@@ -221,4 +221,67 @@ test('모니터링 메모리: 맥은 파일 캐시를 빼고 셈', async () => {
   const vm = `Mach Virtual Memory Statistics: (page size of ${page} bytes)\nPages wired down: ${Math.round(n / 5)}.\nPages purgeable: 0.\nAnonymous pages: ${n - Math.round(n / 5)}.\nPages occupied by compressor: 0.\n`;
   assert.equal(memPctOf('darwin', vm), 50);
   const other = memPctOf('linux'); assert.ok(other >= 0 && other <= 100);
+});
+
+test('대표 n0031 ②③: 속 도구는 칸이 없고 · 실패 뒤 다시 해서 되면 끝 · 끝나기 전 마지막이 실패면 막힘', () => {
+  const L = [
+    entryOf(h('UserPromptSubmit', { prompt: '시험 고쳐 줘' }), T(1)),
+    entryOf(h('PreToolUse', { tool_name: 'ToolSearch', tool_use_id: 't', tool_input: { query: 'x' } }), T(2)),
+    entryOf(h('PostToolUse', { tool_name: 'ToolSearch', tool_use_id: 't', tool_input: { query: 'x' } }), T(2)),
+    entryOf(h('PreToolUse', { tool_name: 'mcp__ccd_turn__update_plan', tool_use_id: 'u', tool_input: {} }), T(2)),
+    entryOf(h('PostToolUse', { tool_name: 'mcp__ccd_turn__update_plan', tool_use_id: 'u', tool_input: {} }), T(2)),
+    entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b1', tool_input: { command: 'npm test', description: '시험' } }), T(3)),
+    entryOf(h('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'b1', tool_input: { description: '시험' }, error: '1 failed' }), T(4)),
+    entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b2', tool_input: { command: 'npm test', description: '시험 다시' } }), T(5)),
+    entryOf(h('PostToolUse', { tool_name: 'Bash', tool_use_id: 'b2', tool_input: { description: '시험 다시' } }), T(6)),
+  ];
+  let f = stateOf(buildFlows(L), { project: 'app', now: T(7) }).flows[0];
+  assert.deepEqual(f.steps.map((s) => s.label), ['지시', '⚙️ 명령 실행 2', '⏳ 하는 중'], '도구 찾기·계획 같은 속 도구는 안 보임');
+  assert.equal(f.steps[1].status, 'done', '다시 해서 됨'); assert.equal(f.steps[1].toolFails, 1, '실패 수는 남음'); assert.equal(f.status, 'running');
+  L.push(entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b3', tool_input: { description: '배포' } }), T(8)), entryOf(h('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'b3', tool_input: { description: '배포' }, error: 'x' }), T(9)));
+  f = stateOf(buildFlows(L), { project: 'app', now: T(10) }).flows[0];
+  assert.equal(f.status, 'failed', '끝나기 전 마지막이 실패면 막힘');
+});
+
+test('대표 n0031 ④: 문서는 어두운 화면 · .md 는 읽기 좋게 · 문서 안 HTML 은 글자로', async () => {
+  const { mdBody, mdPage, darkHtml } = await import('../session-board/bin/md.mjs');
+  const b = mdBody('# 제목\n\n- [x] 됨\n- 안 됨 **굵게** `코드`\n\n| 가 | 나 |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>\n\n[링크](https://example.com) [나쁜](javascript:alert(1))\n\n```\na < b\n```');
+  assert.match(b, /<h1>제목<\/h1>/); assert.match(b, /<input type="checkbox" disabled checked>됨/); assert.match(b, /<b>굵게<\/b>/); assert.match(b, /<code>코드<\/code>/);
+  assert.match(b, /<th>가<\/th>/); assert.match(b, /<td>2<\/td>/); assert.ok(!b.includes('<script>'), '문서 안 HTML 은 글자로'); assert.match(b, /&lt;script&gt;/);
+  assert.match(b, /<a href="https:\/\/example.com"/); assert.ok(!b.includes('href="javascript'), '위험한 링크는 안 만듦'); assert.match(b, /<pre><code>a &lt; b<\/code><\/pre>/);
+  assert.match(mdPage('x'), /color-scheme:dark/);
+  assert.match(darkHtml('<html><head><title>t</title></head><body></body></html>'), /<head><meta name="color-scheme" content="dark light"><style id="sb-dark">:where\(html\)/);
+  assert.match(darkHtml('<p>맨 글</p>'), /^<meta name="color-scheme"/);
+  // 도우미가 .md 를 어두운 HTML 로(샌드박스 그대로)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-md-'));
+  fs.mkdirSync(path.join(dir, 'docs'), { recursive: true }); fs.writeFileSync(path.join(dir, 'docs/r.md'), '# 보고\n\n끝');
+  record(dir, h('UserPromptSubmit', { prompt: '보고서' }), T(1));
+  for (const ev of ['PreToolUse', 'PostToolUse']) record(dir, h(ev, { tool_name: 'Write', tool_use_id: 'w', tool_input: { file_path: path.join(dir, 'docs/r.md') } }), T(2));
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const r = await fetch(base + '/command/doc/x/docs/r.md');
+    assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/html/); assert.match(r.headers.get('content-security-policy'), /^sandbox/);
+    const t = await r.text(); assert.match(t, /<h1>보고<\/h1>/); assert.match(t, /color-scheme:dark/);
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('대표 n0031 ⑤: 받을 세션이 없으면 밀어 두고 맨 위 \'밀린 말\'로 · 전해지면 사라짐', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-q-'));
+  record(dir, h('UserPromptSubmit', { prompt: '첫 일' }), T(1)); record(dir, h('Stop', { last_assistant_message: '끝' }), T(2)); record(dir, h('SessionEnd', {}), T(3));
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  const note = (body) => fetch(base + '/command/api/note', { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    let st = await (await fetch(base + '/command/api/state')).json();
+    const r = await note({ flow: st.flows[0].id, text: '이어서 해 줘' });
+    assert.equal(r.status, 200, '세션이 끝났어도 거절하지 않음'); const j = await r.json(); assert.equal(j.queued, true); assert.match(j.info, /세션을 열면/);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.equal(box[0].sid, ''); assert.equal(box[0].queued, true);
+    st = await (await fetch(base + '/command/api/state')).json();
+    assert.match(st.flows[0].flow, /📮 밀린 말 1개/, '맨 위에'); assert.equal(st.flows[0].status, 'waiting');
+    assert.ok(st.notes.some((n) => n.flow === st.flows[0].id && /이어서 해 줘/.test(n.text)), '그 말이 대화 탭에');
+    assert.ok(!st.ceo.waiting.some((w) => w.flow === st.flows[0].id), '대표님 차례로 세지 않음');
+    fs.writeFileSync(path.join(dir, '.claude/session-board/mod.json'), JSON.stringify({ delivered: [box[0].id] }));
+    st = await (await fetch(base + '/command/api/state')).json();
+    assert.ok(!st.flows.some((f) => /밀린 말/.test(f.flow)), '전해지면 사라짐');
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
