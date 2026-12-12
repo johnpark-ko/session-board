@@ -7,7 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stateOf as boardStateOf, projectsOf, emptyOf } from './command-api.mjs';
+import { stateOf as boardStateOf, projectsOf, emptyOf, permsOf } from './command-api.mjs';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 
 export const KEEP_LINES = 4000; // 기록이 너무 커지지 않게(오래된 줄부터 버림)
@@ -131,7 +133,7 @@ export function buildFlows(lines) {
     if (!f) { f = newFlow('(지시 전 일)', L.ts); s.flows.push(f); }
     if (L.ev === 'Stop') { if (L.reply) f.reply = L.reply; f.done = L.ts; f.waiting = null; for (const n of f.nodes) n.running = 0; for (const t of f.team) if (!t.end) t.end = L.ts; continue; }
     if (L.ev === 'Notification') { f.waiting = L.text; continue; }
-    if (L.ev === 'PermissionRequest') { f.waiting = `허락 기다림 — ${L.label || L.tool}`; f.perm = true; continue; }
+    if (L.ev === 'PermissionRequest') { f.waiting = `허락 기다림 — ${L.label || L.tool}`; f.perm = true; f.permAt = L.ts; f.permTool = L.tool || ''; continue; }
     if (L.ev === 'SubagentStart') { f.team.push({ agent: L.agent || '', type: L.atype, start: L.ts, end: null, count: 0, errors: 0, labels: [] }); continue; }
     if (L.ev === 'SubagentStop') { const t = [...f.team].reverse().find((x) => !x.end && (!L.agent || x.agent === L.agent)); if (t) t.end = L.ts; continue; }
     if (L.ev === 'TaskCreated') { if (!f.tasks.some((t) => t.id === L.task)) f.tasks.push({ id: L.task, subject: L.subject, done: false }); continue; }
@@ -233,7 +235,6 @@ export const hostOk = (host, port) => host === `127.0.0.1:${port}` || host === `
 const CANT = {
   'flow-keyword': '이 화면에선 흐름 이름 말을 바꿀 수 없어요(세션 지휘판은 세션 기록에서 흐름을 만들어요)',
   'question-close': '이 화면에선 물음을 닫을 수 없어요 — 물음은 세션 안 \'내 차례\' 칸에서 답하면 닫혀요',
-  'ui-view': '이 화면은 보기 설정을 이 브라우저에만 남겨요',
   'session-restart': '이 화면에선 앱 업데이트(세션 다시 켜기)를 할 수 없어요 — 상황판 지휘판에서만 돼요',
   'usage-refresh': '이 화면에선 사용량을 새로 읽을 수 없어요 — 상황판 지휘판에서만 돼요',
 };
@@ -241,9 +242,9 @@ const CANT = {
 /** 지휘판 화면 파일이 있는 곳: SB_COMMAND_DIR(만들 때 시험용) · 아니면 플러그인 안 command/. */
 export function commandDir() { return process.env.SB_COMMAND_DIR || fileURLToPath(new URL('../command/', import.meta.url)); }
 
-/** 요청 몸(JSON · 8KB 까지) → fn(b) 이 돌려준 상태 번호로 답함. */
-function readBody(req, res, fn) {
-  let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > 8000) req.destroy(); });
+/** 요청 몸(JSON · 기본 8KB 까지) → fn(b) 이 돌려준 상태 번호로 답함. */
+function readBody(req, res, fn, max = 8000) {
+  let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > max) req.destroy(); });
   req.on('end', () => {
     let b; try { b = JSON.parse(raw); } catch { res.writeHead(400); return res.end(); }
     const r = fn(b || {}); // 번호 하나 · 또는 [번호, JSON 몸]
@@ -251,6 +252,50 @@ function readBody(req, res, fn) {
     res.writeHead(r); res.end();
   });
 }
+/** 화면에서 다시 분류·옮기기(대표 q29 A): { topics: {흐름 id: 주제}, moves: {흐름 id: 칸 이름} } — 이 도우미만 씀. */
+const ovFile = (projectDir) => path.join(dataDir(projectDir), 'overrides.json');
+export function readOv(projectDir) { try { const o = JSON.parse(fs.readFileSync(ovFile(projectDir), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+function patchOv(projectDir, fn) {
+  const o = readOv(projectDir); o.topics ||= {}; o.moves ||= {}; fn(o);
+  for (const k of ['topics', 'moves']) { const ks = Object.keys(o[k]); if (ks.length > 300) o[k] = Object.fromEntries(ks.slice(-300).map((x) => [x, o[k][x]])); }
+  fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(ovFile(projectDir) + '.tmp', JSON.stringify(o)); fs.renameSync(ovFile(projectDir) + '.tmp', ovFile(projectDir));
+}
+/** 도우미 일지(대표 q29 A): 켬·끔·오류만 한 줄씩 · 200KB 넘으면 뒤 절반만 남김. */
+export function helperLog(projectDir, text) {
+  try {
+    const f = path.join(dataDir(projectDir), 'helper.log'); fs.mkdirSync(path.dirname(f), { recursive: true });
+    try { if (fs.statSync(f).size > 200000) { const b = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, b.slice(b.indexOf('\n', b.length / 2) + 1)); } } catch {}
+    fs.appendFileSync(f, `${new Date().toISOString()} ${String(text).replace(/\s+/g, ' ').slice(0, 500)}\n`);
+  } catch {}
+}
+/** 모니터링(대표 q29 A — 이 컴퓨터 것으로): 사양 · 지금 CPU·메모리·디스크 · 지난 30번 CPU. */
+const cpuTot = () => os.cpus().reduce((a, c) => { const t = c.times; a.idle += t.idle; a.all += t.user + t.nice + t.sys + t.idle + t.irq; return a; }, { idle: 0, all: 0 });
+let cpuPrev = cpuTot(); const hostTrail = []; // 켤 때 한 번 재 두면 첫 화면부터 CPU 가 나옴
+/** 쓰는 메모리 %: 맥은 파일 캐시까지 '안 비었음'으로 세서 늘 99% 처럼 보임 → vm_stat 로 앱·묶임·압축만. 못 읽으면 보통 셈. */
+export function memPctOf(platform = process.platform, vmstat = null) {
+  if (platform === 'darwin') {
+    try {
+      const t = vmstat ?? execFileSync('vm_stat', { encoding: 'utf8', timeout: 2000 });
+      const page = Number(/page size of (\d+)/.exec(t)?.[1]) || 16384, v = (k) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(t)?.[1]) || 0;
+      const used = (v('Anonymous pages') - v('Pages purgeable') + v('Pages wired down') + v('Pages occupied by compressor')) * page;
+      if (used > 0) return Math.min(100, Math.round((100 * used) / os.totalmem()));
+    } catch {}
+  }
+  return Math.round(100 * (1 - os.freemem() / os.totalmem()));
+}
+export function hostNow(projectDir) {
+  const cpus = os.cpus(), tot = cpuTot();
+  const cpu = cpuPrev && tot.all > cpuPrev.all ? Math.round(100 * (1 - (tot.idle - cpuPrev.idle) / (tot.all - cpuPrev.all))) : null; cpuPrev = tot;
+  let disk = null; try { const d = fs.statfsSync(projectDir); disk = { totalGB: Math.round((d.blocks * d.bsize) / 1e9), freeGB: Math.round((d.bavail * d.bsize) / 1e9) }; } catch {}
+  const memPct = memPctOf();
+  hostTrail.push({ cpu: cpu ?? 0 }); if (hostTrail.length > 30) hostTrail.shift();
+  const osName = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform] || process.platform;
+  return { at: new Date().toISOString(), spec: { model: '이 컴퓨터', chip: cpus[0]?.model?.trim() || '', cores: cpus.length, memGB: Math.round(os.totalmem() / 2 ** 30), os: `${osName} ${os.release()}` },
+    now: { cpu, memPct, disk, load: os.loadavg().map((x) => Math.round(x * 100) / 100), uptimeS: Math.round(os.uptime()) }, trail: [...hostTrail], procs: [] };
+}
+/** 위 막대: 프로젝트 고르기·더하기는 없앰 — 이 프로젝트 이름만(대표 q29 A). CSS 글로 넣으므로 따옴표·꺾쇠는 뺌. */
+export function headCss(name) { const n = String(name).replace(/["\\<>\n\r]/g, '').slice(0, 60); return `header .proj select{display:none!important}header .proj::after{content:"${n}";font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`; }
+
 /** 화면 → 세션 우편함(inbox.json): 이 도우미만 씀 · 모드가 읽고 자기 세션 것만 전함. 최근 50개만. */
 export function pushInbox(projectDir, item) {
   const file = path.join(dataDir(projectDir), 'inbox.json');
@@ -264,8 +309,11 @@ export function pushInbox(projectDir, item) {
  *  /open 이 이 작은 도우미를 켜고 http://127.0.0.1:<번호>/ 로 엶. 이 컴퓨터 안에서만(127.0.0.1) · 화면 한 장만 줌 ·
  *  아무도 안 보면 30분 뒤 저절로 꺼짐 — 따로 켜고 끌 것 없음. */
 export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 * 1000, tries = 20 } = {}) {
-  let timer; const bump = () => { clearTimeout(timer); timer = setTimeout(() => srv.close(() => process.exit(0)), idleMs); timer.unref?.(); };
+  let timer; const bump = () => { clearTimeout(timer); timer = setTimeout(() => { helperLog(projectDir, `끔 — ${Math.round(idleMs / 60000)}분 동안 아무도 안 봄`); srv.close(() => process.exit(0)); }, idleMs); timer.unref?.(); };
   const srv = http.createServer((req, res) => {
+    try { route(req, res); } catch (e) { helperLog(projectDir, `오류 ${req.method} ${req.url} ${e?.message || e}`); if (!res.headersSent) { res.writeHead(500); res.end(); } }
+  });
+  function route(req, res) {
     if (!hostOk(req.headers.host, srv.address().port)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('이 컴퓨터 주소(127.0.0.1)로만 열 수 있어요'); }
     bump();
     const u = new URL(req.url, 'http://x');
@@ -273,11 +321,12 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (u.pathname === '/command' || u.pathname.startsWith('/command/')) return command(req, res, u);
     if (u.pathname === '/') { res.writeHead(302, { location: '/command/' }); return res.end(); } // 화면은 지휘판 화면 하나(대표 q25 A)
     res.writeHead(404); res.end();
-  });
+  }
   // 지휘판 화면 그대로(대표 n0015 · q21 B): /command/ 아래에 지휘판 화면 파일 · 화면이 묻는 자료는 command-api.mjs 가 같은 모양으로
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const name = path.basename(projectDir);
-  const stateNow = () => { const { sessions } = page(projectDir); return { sessions, state: boardStateOf(sessions, { project: name, name: `세션 지휘판 · ${name}`, mod: readMod(projectDir) }) }; };
+  const stateNow = () => { const { sessions } = page(projectDir); return { sessions, state: boardStateOf(sessions, { project: name, name: `세션 지휘판 · ${name}`, mod: readMod(projectDir), ov: readOv(projectDir) }) }; };
+  const uiFile = path.join(dataDir(projectDir), 'ui-view.json');
   const optionsOfFile = (rel) => { try { return optionsOf(fs.readFileSync(path.join(projectDir, rel), 'utf8').slice(0, 20000)); } catch { return []; } };
   function command(req, res, u) {
     if (u.pathname === '/command') { res.writeHead(308, { location: '/command/' }); return res.end(); }
@@ -292,12 +341,19 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       }
       return json(res, 200, { project: name, mockups: list });
     }
+    if (sub === '/api/permissions' && req.method === 'GET') return json(res, 200, permsOf(page(projectDir).sessions, { project: name, cwd: projectDir }));
+    if (sub === '/api/host' && req.method === 'GET') return json(res, 200, hostNow(projectDir));
+    if (sub === '/api/servers' && req.method === 'GET') { // 모니터링: 이 컴퓨터의 세션 지휘판 도우미 하나(바깥 서버 없음)
+      return json(res, 200, { ...emptyOf('servers', name), now: new Date().toISOString(), on: true, list: [{ id: 'sb-helper', scope: 'mac', name: '세션 지휘판 도우미', host: `127.0.0.1:${srv.address().port}`, status: 'ok', ms: 0, trail: ['ok'] }] });
+    }
+    if (sub === '/api/ui-view' && req.method === 'GET') { try { return json(res, 200, JSON.parse(fs.readFileSync(uiFile, 'utf8'))); } catch { return json(res, 200, emptyOf('ui-view', name)); } }
     if (sub === '/api/stream') { // 기록이 바뀌면 'event' 를 알림(화면이 다시 읽음)
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       const file = path.join(dataDir(projectDir), 'events.jsonl'), modf = path.join(dataDir(projectDir), 'mod.json');
       const sig = () => [file, modf].map((f) => { try { const t = fs.statSync(f); return t.size + ':' + t.mtimeMs; } catch { return '-'; } }).join('|');
       let last = sig(); res.write(': hi\n\n');
-      const t = setInterval(() => { bump(); const now = sig(); if (now !== last) { last = now; res.write('event: event\ndata: {}\n\n'); } else res.write(': ping\n\n'); }, 2000);
+      const t = setInterval(() => { const now = sig(); // 핑만으로는 꺼짐 시계를 다시 맞추지 않음(대표 q29 A) — 바뀐 것이 있을 때만
+        if (now !== last) bump(); if (now !== last) { last = now; res.write('event: event\ndata: {}\n\n'); } else res.write(': ping\n\n'); }, 2000);
       req.on('close', () => clearInterval(t)); return;
     }
     // 보내기는 이 화면에서만(대표 n0019 ③): Origin 이 꼭 이 도우미 주소여야 — 문서·시안(샌드박스라 Origin 이 null)이나 다른 곳은 못 보냄
@@ -318,6 +374,13 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     }
     if (sub === '/api/note' && req.method === 'POST') { // 지휘판에서 쓴 말 → 그 흐름의 세션 Claude 에게(지휘판 안 대화와 같은 길)
       return readBody(req, res, (b) => {
+        if (b.retriage || b.move) { // 다시 분류(주제 바꾸기 · 칸 고르기)·옮기기(대표 q29 A): 말이 없어도 됨 — 그 말의 흐름에 적어 둠
+          const { state } = stateNow(); const n = state.notes.find((x) => x.id === (b.retriage || b.move));
+          if (!n) return [404, { error: '그 말을 찾지 못했어요' }];
+          const kw = String(b.keyword ?? '').replace(/^#/, '').trim().slice(0, 20), label = String(b.move ? b.label ?? '' : b.step ?? '').trim().slice(0, 80);
+          if (b.retriage && !kw) return [400, { error: '주제가 비어 있어요' }]; if (b.move && !label) return [400, { error: '옮길 칸이 비어 있어요' }];
+          patchOv(projectDir, (o) => { if (kw) o.topics[n.flow] = kw; if (label) o.moves[n.flow] = label; }); return [200, { ok: true }];
+        }
         const files = (Array.isArray(b.images) ? b.images : []).map(String).filter((n) => UPLOAD_NAME.test(n) && fs.existsSync(path.join(uploadDir(projectDir), n))).slice(0, 10);
         let text = String(b.text ?? '').trim(); if ((!text && !files.length) || text.length > 2000) return [400, { error: '보낼 말이 없거나 너무 길어요' }];
         if (files.length) text += `\n\n[지휘판에서 붙인 파일 ${files.length}개 — Read 로 열어 보세요]\n` + files.map((n) => path.join(uploadDir(projectDir), n)).join('\n');
@@ -342,6 +405,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
         const choice = String(b.choice ?? '').trim().slice(0, 300), memo = String(b.memo ?? '').trim().slice(0, 2000);
         if (!q) return [404, { error: '그 물음을 찾지 못했어요' }]; if (!choice && !memo) return [400, { error: '고른 것이나 메모가 없어요' }];
         const fl = state.flows.find((x) => x.id === q.flow); const sid = fl ? fl.sid : sessions[0]?.sid; if (!sid) return [400, { error: '받을 세션이 없어요' }];
+        if (q.status === 'open' && q.ask) { pushInbox(projectDir, { kind: 'answer', sid, ask: q.ask, choice, memo }); return [200, { ok: true }]; } // 지금 옆 칸에서 기다리는 물음 → 그 칸에 바로
         pushInbox(projectDir, { kind: 'say', sid, text: `[지휘판에서 물음에 답함] ${q.title}\n고른 것: ${choice || '(없음)'}${memo ? `\n메모: ${memo}` : ''}` }); return [200, { ok: true }];
       });
     }
@@ -351,6 +415,9 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
         if (!fl) return [404, { error: '그 흐름을 찾지 못했어요' }];
         pushInbox(projectDir, { kind: 'say', sid: fl.sid, text: `[지휘판] '${fl.flow}' 흐름을 끝내 주세요 — 남은 일이 있으면 알려 주고, 없으면 끝났다고 답해 주세요.` }); return [200, { ok: true }];
       });
+    }
+    if (sub === '/api/ui-view' && req.method === 'POST') { // 보기 설정(펼침·탭)을 이 도우미에도 — 다른 브라우저에서 열어도 같게(대표 q29 A)
+      return readBody(req, res, (b) => { if (!b.at) return [400, { error: '모양이 달라요' }]; fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(uiFile, JSON.stringify(b)); return [200, { ok: true }]; }, 64000);
     }
     if (sub.startsWith('/api/') && req.method === 'POST') { const k = sub.slice(5); return json(res, 501, { error: CANT[k] || '이 화면에선 할 수 없는 일이에요' }); }
     if (sub.startsWith('/api/')) return json(res, 200, emptyOf(sub.slice(5), name));
@@ -370,20 +437,23 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (!dir || path.relative(dir, full).startsWith('..')) { res.writeHead(404); return res.end(); }
     let body; try { body = fs.readFileSync(full); } catch { res.writeHead(404); return res.end('지휘판 화면 파일이 없어요'); }
     const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' }[path.extname(full).toLowerCase()] || 'application/octet-stream';
-    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('</head>', `<style id="sb-fit">${FIT_CSS}</style></head>`));
+    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('</head>', `<style id="sb-fit">${FIT_CSS}${headCss(`세션 지휘판 · ${name}`)}</style></head>`));
+    else if (/\.js$/.test(rel)) body = Buffer.from(body.toString('utf8').replaceAll('맥 mini', '이 컴퓨터')); // 모니터링은 이 컴퓨터(맥·윈도우) 것
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); return res.end(body);
   }
   bump();
   // 번호가 쓰는 중이면 다음 번호를 차례로(대표 q212 A ③) · 쓴 번호는 portFile 에 적어 다음에도 그 번호부터 · port 0 은 시험용(아무 번호)
   const listen = (p) => new Promise((ok, no) => { const err = (e) => { srv.off('listening', hi); no(e); }; const hi = () => { srv.off('error', err); ok(srv); }; srv.once('error', err); srv.once('listening', hi); srv.listen(p, '127.0.0.1'); });
   return (async () => {
-    if (!port) return listen(0);
+    if (!port) { await listen(0); helperLog(projectDir, `켬 — 127.0.0.1:${srv.address().port} (시험용 아무 번호)`); return srv; }
     for (let n = 0; n < tries; n++) {
       const p = nextPort(port, n);
       try { await listen(p); } catch (e) { if (e.code === 'EADDRINUSE' || e.code === 'EACCES') continue; throw e; }
       try { fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(portFile(projectDir), String(p)); } catch {}
+      helperLog(projectDir, `켬 — 127.0.0.1:${p}${n ? ` (${port}번부터 ${n}개는 쓰는 중이라 건너뜀)` : ''}`);
       return srv;
     }
+    helperLog(projectDir, `못 켬 — ${port}번부터 ${tries}개 번호를 다 쓰는 중`);
     throw Object.assign(new Error('빈 번호가 없어요'), { code: 'EADDRINUSE' });
   })();
 }

@@ -109,6 +109,14 @@ export const register: Register = on => {
           if (topicKey(text)) void classify($, text)
           void $.prompt.submit({ text, asUser: true })
         }
+        // 지휘판 화면에서 지금 기다리는 물음에 답함(대표 q29 A): 그 옆 칸에 고른 것을 넣고 닫음 → 도구가 그 답을 Claude 에게
+        else if (p.kind === 'answer' && typeof p.ask === 'string') {
+          const a = await read($, asking)
+          if (!a || a.id !== p.ask) continue
+          const i = a.options.findIndex(o => o === p.choice || o.split(':')[0]!.trim() === String(p.choice ?? '').split(':')[0]!.trim())
+          await $.ui.close({ id: PANE, value: { ...a, pick: i >= 0 ? i : a.pick } })
+          if (p.memo) void $.prompt.submit({ text: `[지휘판에서 물음에 단 메모] ${a.title}\n${String(p.memo).slice(0, 2000)}`, asUser: true })
+        }
         else if (p.file && p.option) void $.prompt.submit({ text: pickText(p) })
       }
     })
@@ -122,8 +130,10 @@ export const register: Register = on => {
     if (!checks.length && !options.length) return { deny: 'checks 나 options 가 하나는 있어야 해요' }
     const a: Ask = { id: e.tool_use_id, title: String(inp.title ?? '확인해 주세요').slice(0, 120), checks, marks: checks.map(() => null), options, pick: null }
     await update($, asking, () => a)
+    await patchMod($, m => { m.open = { id: a.id, ts: new Date().toISOString(), title: a.title, checks, options } })
     const r = await $.ui.open({ id: PANE, title: '⏸ 내 차례', wait: true })
     await update($, asking, () => null)
+    await patchMod($, m => { if (m.open?.id === a.id) m.open = null })
     if (!r.isPlaced) return { result: { placed: false }, content: [{ type: 'text', text: '옆 칸을 띄울 수 없어요 — 채팅으로 물어 주세요.' }] }
     const v = r.value as Ask | undefined
     const ts = new Date().toISOString()

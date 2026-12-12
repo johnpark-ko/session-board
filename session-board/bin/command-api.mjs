@@ -46,10 +46,11 @@ export function flowOf(s, f, i, now) {
 }
 
 /** api/state — 지휘판 화면이 한 번에 읽는 자료. */
-export function stateOf(sessions, { project = '', name = '', mod = {}, now = new Date().toISOString() } = {}) {
+export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, now = new Date().toISOString() } = {}) {
   const flows = [];
   const topics = mod.topics || {}; // 자동 분류(대표 q08 B): 작은 모델이 붙인 주제를 흐름 이름 앞에
-  for (const s of sessions) s.flows.forEach((f, i) => { const fl = flowOf(s, f, i, now); const t = topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; flows.push({ ...fl, _f: f }); });
+  const ovTopics = ov.topics || {}, ovMoves = ov.moves || {}; // 화면에서 다시 분류·옮기기(대표 q29 A) — 도우미가 overrides.json 에 적음
+  for (const s of sessions) s.flows.forEach((f, i) => { const fl = flowOf(s, f, i, now); const t = ovTopics[fl.id] || topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; flows.push({ ...fl, _f: f }); });
   flows.sort((a, b) => (a.first < b.first ? 1 : -1));
   const asks = Array.isArray(mod.asks) ? mod.asks : [];
   const inFlow = (fl, ts) => ts >= fl.first && (!fl.ended || ts <= fl.ended);
@@ -61,10 +62,18 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, now = new
       status: 'closed', createdAt: a.ts, closedAt: a.ts, flow: fl ? fl.id : null, step: null, node: fl ? { flow: fl.id, step: fl.steps[fl.steps.length - 1].id, by: 'explicit' } : null });
     if (answered) answers[id] = { id, choice: a.pick != null ? a.options[a.pick] : '', memo: a.answer, at: a.ts, source: 'mac', count: 1, edited: false, read: true };
   });
+  // 지금 옆 칸에서 기다리는 물음(대표 q29 A — '물음이 모두 닫힘' 고침): 모드가 mod.open 에 적고, 답하면 지움 · 화면에서 답하면 그 칸에 바로 들어감
+  const o = mod.open && typeof mod.open === 'object' && mod.open.id ? mod.open : null;
+  if (o) {
+    const fl = flows.find((x) => !x.ended) || flows.find((x) => inFlow(x, o.ts));
+    questions.push({ id: 'q' + String(asks.length + 1).padStart(2, '0'), ask: String(o.id), title: o.title, detail: (o.checks || []).map((c, j) => `${j + 1}. ${c}`).join('\n'), options: o.options || [], recommended: null, team: 'lead', taskId: null,
+      status: 'open', createdAt: o.ts, closedAt: null, flow: fl ? fl.id : null, step: null, node: fl ? { flow: fl.id, step: fl.steps[fl.steps.length - 1].id, by: 'explicit' } : null });
+  }
   const notes = [], noteAnswers = {};
   flows.forEach((fl, i) => { // 지시 = 대표 말(대화) · Claude 마지막 답 = 그 말의 답 — 화면은 흐름 번호(id)로 찾음(대표 n0018)
     const nid = 'n' + String(flows.length - i).padStart(4, '0');
-    const step = fl._f.reply ? fl.steps[fl.steps.length - 1].id : 's1'; // 답이 있으면 '끝 · Claude 답' 칸에, 아직이면 지시 칸에
+    const moved = ovMoves[fl.id] && fl.steps.find((x) => x.label === ovMoves[fl.id] || x.id === ovMoves[fl.id]); // 화면에서 옮긴 칸
+    const step = moved ? moved.id : fl._f.reply ? fl.steps[fl.steps.length - 1].id : 's1'; // 답이 있으면 '끝 · Claude 답' 칸에, 아직이면 지시 칸에
     notes.push({ id: nid, at: fl.first, flow: fl.id, step, order: true, auto: false, text: fl.ask, read: true, readAt: fl.first, ...(fl._f.reply ? { answer: { text: fl._f.reply, at: fl.ended } } : {}) });
     if (fl._f.reply) noteAnswers[nid] = { text: fl._f.reply, at: fl.ended, flow: fl.id, step };
   });
@@ -75,7 +84,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, now = new
   return {
     now, project: { id: project, name: name || project, pno: '세션' },
     tasks: { updated: {}, board: {}, byStatus: {}, items: [] }, teamCounts: {}, teams: { lead: 'Claude', ceo: '나', system: '알림' },
-    ceo: { waiting }, questions, answers, triagePending: 0, notes, noteAnswers, seq: steps.length, noEndMs: 0,
+    ceo: { waiting }, questions, answers, triagePending: 0, perms: permsOf(sessions, { now }).pending.length, notes, noteAnswers, seq: steps.length, noEndMs: 0,
     summary: { running: count('running'), done: count('done'), noEnd: 0, failures: count('failed'), flowsRunning: out.filter((x) => x.status === 'running').length, sessions: sessions.length, internalStops: 0, badLines: 0,
       steps: { running: count('running'), done: count('done'), failed: count('failed'), noend: 0, waiting: count('waiting') } },
     runs: [], flows: out, sessions: sessions.map((s) => ({ session: s.sid, first: s.start, last: s.last, end: s.ended ? s.last : null, source: 'startup', stops: s.flows.filter((f) => f.done).length, stopFailures: 0, agents: 0, lead: { tools: 0, toolFails: 0, byTool: {} } })),
@@ -86,7 +95,19 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, now = new
 /** api/projects — 이 프로젝트 하나. */
 export function projectsOf(state) {
   const p = state.project;
-  return { now: state.now, projects: [{ id: p.id, name: p.name, pno: p.pno, dir: p.id, icon: false, running: state.summary.flowsRunning, ceo: state.ceo.waiting.length, miss: 0, perm: 0, srv: 0, sess: { state: state.summary.flowsRunning ? 'busy' : 'idle', last: state.now, remote: false } }] };
+  const last = state.flows.reduce((m, f) => (f.last && f.last > m ? f.last : m), '') || null; // 마지막 움직임(모니터링 연결 색)
+  return { now: state.now, projects: [{ id: p.id, name: p.name, pno: p.pno, dir: p.id, icon: false, running: state.summary.flowsRunning, ceo: state.ceo.waiting.length, miss: 0, perm: state.perms || 0, srv: 0, sess: { state: state.summary.flowsRunning ? 'busy' : 'idle', last, remote: false } }] };
+}
+
+/** api/permissions — 허락 기다림(보기만 · 대표 q29 A): 아직 끝나지 않은 흐름의 마지막 허락 물음. 입력은 적지 않으므로 가린 한 줄만. */
+export function permsOf(sessions, { project = '', cwd = '', now = new Date().toISOString(), ttlMs = 600000 } = {}) {
+  const pending = [];
+  for (const s of sessions) s.flows.forEach((f, i) => {
+    if (!f.perm || f.done || !f.waiting) return;
+    const at = f.permAt || f.start;
+    pending.push({ id: `${s.sid.slice(0, 8)}-${i}-perm`, session: s.sid, tool_name: f.permTool || '', tool_input: { 요약: String(f.waiting).replace(/^허락 기다림 — /, '') }, cwd, at, expiresAt: new Date(Date.parse(at) + ttlMs).toISOString() });
+  });
+  return { now, project, ttlMs, pending: pending.filter((r) => Date.parse(r.expiresAt) > Date.parse(now)) };
 }
 
 /** 상황판 서버만 하는 것 — 빈 자료(화면이 '없음'으로 그림). */

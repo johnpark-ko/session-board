@@ -144,3 +144,29 @@ test('지휘판 안 대화: 이 세션 것만 사람 말 그대로 전함', asyn
   expect(JSON.stringify(await ui.find({ type: 'Text' }))).toContain('지시 1')
   await ui.unmount()
 })
+
+test('지휘판 화면에서 지금 기다리는 물음에 답하면 옆 칸에 들어가 도구 결과로(대표 q29 A)', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  let mod: { open?: { id: string } | null } = {}
+  let inbox: unknown[] = []
+  let sent: unknown
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-me-1234-rest' }) as never)
+  on('fs.read', (_, e) => { const p = (e as { path: string }).path; return (p.endsWith('inbox.json') ? { value: JSON.stringify(inbox) } : p.endsWith('mod.json') ? { value: JSON.stringify(mod) } : { deny: 'ENOENT' }) as never })
+  on('fs.write', (_, e) => { const w = e as { path: string; text: string }; if (w.path.endsWith('mod.json')) mod = JSON.parse(w.text); return { value: undefined } as never })
+  on('ui.close', (_, e) => { sent = (e as { value?: unknown }).value; return { value: undefined } as never })
+  on('ui.open', async () => {
+    for (let i = 0; i < 50 && !mod.open; i++) await new Promise(r => setTimeout(r, 5))
+    expect(mod.open?.id).toBeTruthy() // 화면에 '열림'으로 보이도록 적힘
+    inbox = [{ id: 'x', kind: 'answer', sid: 'sess-me-1234', ask: mod.open!.id, choice: 'B: 위 띠', ts: '2999-01-01T00:00:00.000Z' }]
+    await clock.advance(3100)
+    for (let i = 0; i < 50 && !sent; i++) await new Promise(r => setTimeout(r, 5))
+    return { value: { isPlaced: true, value: sent } } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r = await $.tool.call({ tool: 'mcp__session-board__ask', title: '어디에 둘까', options: ['A: 입력칸 아래', 'B: 위 띠'] } as never)
+  expect(JSON.stringify(r)).toContain('고른 것: B: 위 띠')
+  for (let i = 0; i < 50 && mod.open; i++) await new Promise(r => setTimeout(r, 5))
+  expect(mod.open ?? null).toBe(null) // 답하면 지움
+})

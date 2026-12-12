@@ -125,7 +125,7 @@ test('도우미: 답·흐름 끝내기는 그 세션에게 말로 · 못 하는 
     const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
     assert.deepEqual(box.map((x) => x.sid), ['s1', 's1']);
     assert.match(box[0].text, /어느 색\?\n고른 것: B: 파랑\n메모: 진하게/); assert.match(box[1].text, /흐름을 끝내 주세요/);
-    for (const k of ['flow-keyword', 'question-close', 'ui-view', 'session-restart', 'usage-refresh', 'zzz']) {
+    for (const k of ['flow-keyword', 'question-close', 'session-restart', 'usage-refresh', 'zzz']) {
       const r = await post(k, {}); assert.equal(r.status, 501, k); assert.ok((await r.json()).error, k + ' 까닭');
     }
   } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
@@ -145,4 +145,77 @@ test('도우미 번호: 쓰는 중이면 다음 번호 · 쓴 번호를 적어 �
     assert.equal(fs.readFileSync(portFile(dir), 'utf8'), String(p)); assert.equal(portOf(dir), p, '쓴 번호를 다음에 먼저');
     assert.equal(await ensureServer(dir, { spawnIt: false }), `http://127.0.0.1:${p}/`, '옮긴 번호에서도 찾음');
   } finally { srv?.close(); busy.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 대표 q29 A(0.7.0): 이 컴퓨터에서 될 수 있는 것은 다 — 열린 물음 · 다시 분류·옮기기 · 허락 기다림 · 보기 설정 · 모니터링 · 위 막대 · 일지
+test('0.7.0: 열린 물음 · 다시 분류·옮기기 · 허락 기다림 · 보기 설정 · 모니터링 · 위 막대 · 일지', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-070-'));
+  const cmd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-070-ui-'));
+  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><head></head>');
+  fs.mkdirSync(path.join(cmd, 'assets')); fs.writeFileSync(path.join(cmd, 'assets/a.js'), 'x="🖥️ 맥 mini"');
+  record(dir, h('UserPromptSubmit', { prompt: '첫 일' }), T(1)); record(dir, h('Stop', { last_assistant_message: '끝' }), T(2));
+  record(dir, h('UserPromptSubmit', { prompt: '지우기 해 줘' }), T(3));
+  record(dir, h('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }), new Date().toISOString());
+  fs.writeFileSync(path.join(dir, '.claude/session-board/mod.json'), JSON.stringify({ open: { id: 'toolu_1', ts: T(4), title: '어느 쪽?', checks: [], options: ['A: 왼쪽', 'B: 오른쪽'] } }));
+  const old = process.env.SB_COMMAND_DIR; process.env.SB_COMMAND_DIR = cmd;
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  const post = (k, body) => fetch(`${base}/command/api/${k}?project=x`, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const state = async () => (await fetch(base + '/command/api/state')).json();
+  try {
+    let st = await state();
+    const q = st.questions.find((x) => x.status === 'open'); assert.ok(q, '기다리는 물음은 열림으로'); assert.equal(q.title, '어느 쪽?');
+    assert.equal((await post('answer', { id: q.id, choice: 'B: 오른쪽' })).status, 200);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.deepEqual(box.at(-1), { ...box.at(-1), kind: 'answer', ask: 'toolu_1', choice: 'B: 오른쪽' }, '그 옆 칸으로 바로');
+    // 다시 분류 · 옮기기: 말 없이 와도 400 아님
+    const n = st.notes.find((x) => x.text === '첫 일');
+    assert.equal((await post('note', { retriage: n.id, keyword: '#로그인' })).status, 200);
+    assert.equal((await post('note', { move: n.id, label: '지시' })).status, 200);
+    assert.equal((await post('note', { move: 'n9999', label: '지시' })).status, 404);
+    st = await state(); const f1 = st.flows.find((x) => x.ask === '첫 일');
+    assert.match(f1.flow, /^\[로그인\] /); assert.equal(st.notes.find((x) => x.flow === f1.id).step, 's1', '옮긴 칸에');
+    // 허락 기다림(보기만 · 입력은 가린 한 줄)
+    const pm = await (await fetch(base + '/command/api/permissions')).json();
+    assert.equal(pm.pending.length, 1); assert.equal(pm.pending[0].tool_name, 'Bash');
+    assert.equal((await (await fetch(base + '/command/api/projects')).json()).projects[0].perm, 1);
+    // 보기 설정: 도우미에 남아 다른 브라우저에서도
+    assert.equal((await post('ui-view', { at: T(5), view: 'flow', tab: { a: 1 } })).status, 200);
+    assert.deepEqual((await (await fetch(base + '/command/api/ui-view')).json()).tab, { a: 1 });
+    // 모니터링: 이 컴퓨터 것
+    const host = await (await fetch(base + '/command/api/host')).json();
+    assert.ok(host.spec.cores > 0); assert.ok(host.now.memPct >= 0 && host.now.memPct <= 100); assert.ok(host.at);
+    const sv = await (await fetch(base + '/command/api/servers')).json(); assert.equal(sv.list[0].scope, 'mac'); assert.equal(sv.list[0].status, 'ok');
+    assert.match(await (await fetch(base + '/command/assets/a.js')).text(), /이 컴퓨터/, '맥 mini → 이 컴퓨터');
+    // 위 막대: 프로젝트 고르기·더하기 숨기고 이 프로젝트 이름만
+    const idx = await (await fetch(base + '/command/')).text();
+    assert.match(idx, /header \.proj select\{display:none!important\}/); assert.match(idx, new RegExp(`content:"세션 지휘판 · ${path.basename(dir)}"`));
+    // 일지: 켬이 적힘
+    assert.match(fs.readFileSync(path.join(dir, '.claude/session-board/helper.log'), 'utf8'), /켬 — 127\.0\.0\.1:/);
+  } finally {
+    srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old;
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cmd, { recursive: true, force: true });
+  }
+});
+
+test('복사본 맞추기 도구: dist 를 통째로 바꿔 넣고 NOTICE.md 판 번호를 새로', async () => {
+  const { syncCommand } = await import('../tools/sync-command.mjs');
+  const from = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-sync-from-')), to = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-sync-to-'));
+  try {
+    fs.mkdirSync(path.join(from, 'dist/assets'), { recursive: true });
+    fs.writeFileSync(path.join(from, 'dist/index.html'), 'new'); fs.writeFileSync(path.join(from, 'dist/assets/b.js'), 'b');
+    fs.writeFileSync(path.join(to, 'NOTICE.md'), '— 판 9eb2862 에서 가져옴(2026-12-12).'); fs.writeFileSync(path.join(to, 'old.js'), 'old');
+    assert.equal(syncCommand(from, to, { rev: 'abc1234', date: '2026-12-13' }), 2);
+    assert.ok(!fs.existsSync(path.join(to, 'old.js')), '옛 파일은 지움');
+    assert.equal(fs.readFileSync(path.join(to, 'assets/b.js'), 'utf8'), 'b');
+    assert.match(fs.readFileSync(path.join(to, 'NOTICE.md'), 'utf8'), /판 abc1234 에서 가져옴\(2026-12-13\)/);
+    assert.throws(() => syncCommand(to, from), /npm run build/);
+  } finally { fs.rmSync(from, { recursive: true, force: true }); fs.rmSync(to, { recursive: true, force: true }); }
+});
+
+test('모니터링 메모리: 맥은 파일 캐시를 빼고 셈', async () => {
+  const { memPctOf } = await import('../session-board/bin/sb.mjs');
+  const total = os.totalmem(), page = 16384, n = Math.round((total * 0.5) / page);
+  const vm = `Mach Virtual Memory Statistics: (page size of ${page} bytes)\nPages wired down: ${Math.round(n / 5)}.\nPages purgeable: 0.\nAnonymous pages: ${n - Math.round(n / 5)}.\nPages occupied by compressor: 0.\n`;
+  assert.equal(memPctOf('darwin', vm), 50);
+  const other = memPctOf('linux'); assert.ok(other >= 0 && other <= 100);
 });
