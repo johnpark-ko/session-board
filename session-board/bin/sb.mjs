@@ -217,8 +217,26 @@ const UPLOAD_NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp|pdf)$/;
 const UPLOAD_MAX = 8 * 1024 * 1024;
 const uploadDir = (projectDir) => path.join(dataDir(projectDir), 'uploads');
 
-/** 프로젝트마다 늘 같은 번호(7700~7799) — 다시 열어도 같은 주소. */
-export function portOf(projectDir) { let h = 0; for (const c of path.resolve(projectDir)) h = (h * 31 + c.codePointAt(0)) >>> 0; return 7700 + (h % 100); }
+/** 프로젝트마다 늘 같은 번호(7700~7799) — 다시 열어도 같은 주소. 쓰던 번호가 적혀 있으면(portFile) 그것을 먼저. */
+export function portOf(projectDir) {
+  try { const n = Number(fs.readFileSync(portFile(projectDir), 'utf8').trim()); if (n >= PORT_LO && n <= PORT_HI) return n; } catch {}
+  return hashPort(projectDir);
+}
+const PORT_LO = 7700, PORT_HI = 7799;
+export function hashPort(projectDir) { let h = 0; for (const c of path.resolve(projectDir)) h = (h * 31 + c.codePointAt(0)) >>> 0; return PORT_LO + (h % 100); }
+export const portFile = (projectDir) => path.join(dataDir(projectDir), 'port');
+/** 번호가 쓰는 중이면 다음 번호를 차례로(7799 다음은 7700) — 처음 번호에서 n 번째. */
+export const nextPort = (first, n) => PORT_LO + ((first - PORT_LO + n) % (PORT_HI - PORT_LO + 1));
+/** 이 도우미 주소로 온 요청인지(대표 q212 A ①): Host 가 127.0.0.1:<번호> · localhost:<번호> 일 때만 — DNS 리바인딩으로 다른 이름이 이 번호를 가리켜도 못 읽음. */
+export const hostOk = (host, port) => host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+/** 이 화면에선 못 하는 일(대표 q212 A ②): 성공인 척하지 않고 501 과 까닭. */
+const CANT = {
+  'flow-keyword': '이 화면에선 흐름 이름 말을 바꿀 수 없어요(세션 지휘판은 세션 기록에서 흐름을 만들어요)',
+  'question-close': '이 화면에선 물음을 닫을 수 없어요 — 물음은 세션 안 \'내 차례\' 칸에서 답하면 닫혀요',
+  'ui-view': '이 화면은 보기 설정을 이 브라우저에만 남겨요',
+  'session-restart': '이 화면에선 앱 업데이트(세션 다시 켜기)를 할 수 없어요 — 상황판 지휘판에서만 돼요',
+  'usage-refresh': '이 화면에선 사용량을 새로 읽을 수 없어요 — 상황판 지휘판에서만 돼요',
+};
 
 /** 지휘판 화면 파일이 있는 곳: SB_COMMAND_DIR(만들 때 시험용) · 아니면 플러그인 안 command/. */
 export function commandDir() { return process.env.SB_COMMAND_DIR || fileURLToPath(new URL('../command/', import.meta.url)); }
@@ -245,9 +263,10 @@ export function pushInbox(projectDir, item) {
 /** 보기 도우미(대표 n0668): 인앱 브라우저는 PC 파일을 한 번 찍은 사진처럼만 보여 줘서 저절로 새로 고침이 안 됨 →
  *  /open 이 이 작은 도우미를 켜고 http://127.0.0.1:<번호>/ 로 엶. 이 컴퓨터 안에서만(127.0.0.1) · 화면 한 장만 줌 ·
  *  아무도 안 보면 30분 뒤 저절로 꺼짐 — 따로 켜고 끌 것 없음. */
-export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 * 1000 } = {}) {
+export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 * 1000, tries = 20 } = {}) {
   let timer; const bump = () => { clearTimeout(timer); timer = setTimeout(() => srv.close(() => process.exit(0)), idleMs); timer.unref?.(); };
   const srv = http.createServer((req, res) => {
+    if (!hostOk(req.headers.host, srv.address().port)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('이 컴퓨터 주소(127.0.0.1)로만 열 수 있어요'); }
     bump();
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/sb-ping') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('session-board ' + path.resolve(projectDir)); }
@@ -256,7 +275,6 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     res.writeHead(404); res.end();
   });
   // 지휘판 화면 그대로(대표 n0015 · q21 B): /command/ 아래에 지휘판 화면 파일 · 화면이 묻는 자료는 command-api.mjs 가 같은 모양으로
-  const own = () => `http://127.0.0.1:${srv.address().port}`;
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const name = path.basename(projectDir);
   const stateNow = () => { const { sessions } = page(projectDir); return { sessions, state: boardStateOf(sessions, { project: name, name: `세션 지휘판 · ${name}`, mod: readMod(projectDir) }) }; };
@@ -283,7 +301,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       req.on('close', () => clearInterval(t)); return;
     }
     // 보내기는 이 화면에서만(대표 n0019 ③): Origin 이 꼭 이 도우미 주소여야 — 문서·시안(샌드박스라 Origin 이 null)이나 다른 곳은 못 보냄
-    if (req.method === 'POST' && req.headers.origin !== own()) return json(res, 403, { error: '이 화면에서 보낸 것만 받아요' });
+    if (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: '이 화면에서 보낸 것만 받아요' });
     if (sub === '/api/upload' && req.method === 'POST') { // 첨부(대표 n0019 ④): 그림·PDF 를 이 프로젝트 기록 폴더 안에 — 이름만 돌려줌
       const ext = UPLOAD_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()];
       if (!ext) return json(res, 415, { error: '그림(png·jpg·gif·webp)이나 PDF 만 올릴 수 있어요' });
@@ -317,7 +335,24 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       const type = Object.keys(UPLOAD_TYPES).find((t) => UPLOAD_TYPES[t] === n.split('.').pop());
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" }); return res.end(body);
     }
-    if (sub.startsWith('/api/') && req.method === 'POST') return json(res, 200, { ok: true }); // 답·닫기 등 — 이 화면에선 남길 곳 없음
+    // 답·흐름 끝내기(대표 q212 A ②): 남길 곳이 없으니 그 흐름의 세션 Claude 에게 말로 전함(지휘판에서 보낸 말과 같은 길)
+    if (sub === '/api/answer' && req.method === 'POST') {
+      return readBody(req, res, (b) => {
+        const { sessions, state } = stateNow(); const q = state.questions.find((x) => x.id === b.id);
+        const choice = String(b.choice ?? '').trim().slice(0, 300), memo = String(b.memo ?? '').trim().slice(0, 2000);
+        if (!q) return [404, { error: '그 물음을 찾지 못했어요' }]; if (!choice && !memo) return [400, { error: '고른 것이나 메모가 없어요' }];
+        const fl = state.flows.find((x) => x.id === q.flow); const sid = fl ? fl.sid : sessions[0]?.sid; if (!sid) return [400, { error: '받을 세션이 없어요' }];
+        pushInbox(projectDir, { kind: 'say', sid, text: `[지휘판에서 물음에 답함] ${q.title}\n고른 것: ${choice || '(없음)'}${memo ? `\n메모: ${memo}` : ''}` }); return [200, { ok: true }];
+      });
+    }
+    if (sub === '/api/flow-close' && req.method === 'POST') {
+      return readBody(req, res, (b) => {
+        const { state } = stateNow(); const fl = state.flows.find((x) => x.id === b.flow || x.flow === b.flow);
+        if (!fl) return [404, { error: '그 흐름을 찾지 못했어요' }];
+        pushInbox(projectDir, { kind: 'say', sid: fl.sid, text: `[지휘판] '${fl.flow}' 흐름을 끝내 주세요 — 남은 일이 있으면 알려 주고, 없으면 끝났다고 답해 주세요.` }); return [200, { ok: true }];
+      });
+    }
+    if (sub.startsWith('/api/') && req.method === 'POST') { const k = sub.slice(5); return json(res, 501, { error: CANT[k] || '이 화면에선 할 수 없는 일이에요' }); }
     if (sub.startsWith('/api/')) return json(res, 200, emptyOf(sub.slice(5), name));
     const mm = /^\/(mockup|doc)\/[^/]+\/(.+)$/.exec(sub); // 시안·문서: 기록된 이 폴더 안 것만
     if (mm) {
@@ -339,18 +374,28 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); return res.end(body);
   }
   bump();
-  return new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '127.0.0.1', () => ok(srv)); });
+  // 번호가 쓰는 중이면 다음 번호를 차례로(대표 q212 A ③) · 쓴 번호는 portFile 에 적어 다음에도 그 번호부터 · port 0 은 시험용(아무 번호)
+  const listen = (p) => new Promise((ok, no) => { const err = (e) => { srv.off('listening', hi); no(e); }; const hi = () => { srv.off('error', err); ok(srv); }; srv.once('error', err); srv.once('listening', hi); srv.listen(p, '127.0.0.1'); });
+  return (async () => {
+    if (!port) return listen(0);
+    for (let n = 0; n < tries; n++) {
+      const p = nextPort(port, n);
+      try { await listen(p); } catch (e) { if (e.code === 'EADDRINUSE' || e.code === 'EACCES') continue; throw e; }
+      try { fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(portFile(projectDir), String(p)); } catch {}
+      return srv;
+    }
+    throw Object.assign(new Error('빈 번호가 없어요'), { code: 'EADDRINUSE' });
+  })();
 }
 
 /** 이미 켜진 이 프로젝트 도우미가 있으면 그대로, 없으면 뒤에서 새로 켬 → 주소를 돌려줌. */
-export async function ensureServer(projectDir, { port = portOf(projectDir), spawnIt = true } = {}) {
-  const url = `http://127.0.0.1:${port}/`;
-  const ping = async () => { try { const r = await fetch(url + 'sb-ping', { signal: AbortSignal.timeout(800) }); return r.ok && (await r.text()) === 'session-board ' + path.resolve(projectDir); } catch { return false; } };
-  if (await ping()) return url;
-  if (!spawnIt) return null;
+export async function ensureServer(projectDir, { port, spawnIt = true } = {}) {
+  const ping = async (p) => { try { const r = await fetch(`http://127.0.0.1:${p}/sb-ping`, { signal: AbortSignal.timeout(800) }); return r.ok && (await r.text()) === 'session-board ' + path.resolve(projectDir); } catch { return false; } };
+  const at = async () => { for (const p of new Set(port ? [port] : [portOf(projectDir), hashPort(projectDir)])) if (await ping(p)) return `http://127.0.0.1:${p}/`; return null; };
+  let url = await at(); if (url || !spawnIt) return url;
   const { spawn } = await import('node:child_process');
   spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], { cwd: projectDir, env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir }, detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 150)); if (await ping()) return url; }
+  for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 150)); if ((url = await at())) return url; } // 도우미가 다른 번호를 썼으면 portFile 에 적혀 있음
   return null;
 }
 
@@ -377,7 +422,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     console.log(`[세션 지휘판] 켜져 있어요 — 이 세션의 일(지시·도구·팀·오류)이 지휘판 흐름으로 적혀요. 사용자가 '지휘판 열기'·'세션 지휘판'을 말하면 /session-board:open 처럼 \`node "\${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs" open\` 으로 나온 주소를 내장 브라우저(인앱 브라우저)로 여세요.`);
   } else if (cmd === 'open' || cmd === 'browser') { // browser = 입력칸 위 [지휘판 보기](대표 q17 A): Claude 를 안 거치고 기본 브라우저(크롬 등)로 바로
     const url = await ensureServer(projectDir);
-    if (!url) { console.log(`도우미를 못 켰어요(번호 ${portOf(projectDir)} 를 다른 프로그램이 씀)`); process.exit(2); }
+    if (!url) { console.log(`도우미를 못 켰어요(${portOf(projectDir)}번부터 20개 번호를 다른 프로그램이 다 씀)`); process.exit(2); }
     const to = url + 'command/'; // 지휘판 화면 그대로(대표 q21 B · q25 A — 화면은 하나)
     if (cmd === 'browser') { openInBrowser(to); console.log(`열었어요: ${to}`); } else console.log(`열 주소: ${to}`);
   } else if (cmd === 'serve') { await serve(projectDir); }

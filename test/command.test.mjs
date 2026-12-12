@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { entryOf, buildFlows, record, serve } from '../session-board/bin/sb.mjs';
 import { stateOf, projectsOf, emptyOf } from '../session-board/bin/command-api.mjs';
 
@@ -94,4 +95,54 @@ test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 
     srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old;
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cmd, { recursive: true, force: true });
   }
+});
+
+// 대표 q212 A: ① Host 머리 확인 · ② 성공인 척 안 함(답·흐름 끝내기는 세션에게 · 나머지는 501) · ③ 번호가 쓰는 중이면 다음 번호 · 쓴 번호 기억
+test('도우미: Host 가 이 주소가 아니면 403 (DNS 리바인딩 막기)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-host-'));
+  const srv = await serve(dir, { port: 0 }); const port = srv.address().port;
+  const get = (host) => new Promise((ok, no) => http.get({ host: '127.0.0.1', port, path: '/command/api/state', headers: { host } }, (r) => { r.resume(); ok(r.statusCode); }).on('error', no));
+  try {
+    assert.equal(await get(`evil.example:${port}`), 403, '다른 이름으로 이 번호를 가리켜도 못 읽음');
+    assert.equal(await get('127.0.0.1:1'), 403, '번호가 달라도 안 됨');
+    assert.equal(await get(`127.0.0.1:${port}`), 200);
+    assert.equal(await get(`localhost:${port}`), 200);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/sb-ping`)).status, 200);
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('도우미: 답·흐름 끝내기는 그 세션에게 말로 · 못 하는 일은 501 과 까닭', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-post-'));
+  record(dir, h('UserPromptSubmit', { prompt: '고쳐 줘' }), T(1));
+  fs.writeFileSync(path.join(dir, '.claude/session-board/mod.json'), JSON.stringify({ asks: [{ ts: T(2), title: '어느 색?', checks: [], options: ['A: 빨강', 'B: 파랑'] }] }));
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  const post = (k, body) => fetch(`${base}/command/api/${k}?project=x`, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    const st = await (await fetch(base + '/command/api/state')).json();
+    assert.equal((await post('answer', { id: st.questions[0].id, choice: 'B: 파랑', memo: '진하게' })).status, 200);
+    assert.equal((await post('answer', { id: 'q99', choice: 'A' })).status, 404);
+    assert.equal((await post('flow-close', { flow: st.flows[0].id })).status, 200);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.deepEqual(box.map((x) => x.sid), ['s1', 's1']);
+    assert.match(box[0].text, /어느 색\?\n고른 것: B: 파랑\n메모: 진하게/); assert.match(box[1].text, /흐름을 끝내 주세요/);
+    for (const k of ['flow-keyword', 'question-close', 'ui-view', 'session-restart', 'usage-refresh', 'zzz']) {
+      const r = await post(k, {}); assert.equal(r.status, 501, k); assert.ok((await r.json()).error, k + ' 까닭');
+    }
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('도우미 번호: 쓰는 중이면 다음 번호 · 쓴 번호를 적어 다음에 먼저 씀', async () => {
+  const { portOf, hashPort, nextPort, portFile, ensureServer } = await import('../session-board/bin/sb.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-port-'));
+  assert.equal(portOf(dir), hashPort(dir), '적힌 번호가 없으면 늘 같은 번호');
+  assert.equal(nextPort(7799, 1), 7700, '끝 다음은 처음');
+  const first = hashPort(dir);
+  const busy = http.createServer(); await new Promise((ok) => busy.listen(first, '127.0.0.1', ok));
+  let srv;
+  try {
+    srv = await serve(dir, { idleMs: 60000 });
+    const p = srv.address().port; assert.notEqual(p, first, '쓰는 중인 번호는 건너뜀');
+    assert.equal(fs.readFileSync(portFile(dir), 'utf8'), String(p)); assert.equal(portOf(dir), p, '쓴 번호를 다음에 먼저');
+    assert.equal(await ensureServer(dir, { spawnIt: false }), `http://127.0.0.1:${p}/`, '옮긴 번호에서도 찾음');
+  } finally { srv?.close(); busy.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
