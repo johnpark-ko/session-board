@@ -229,6 +229,7 @@ test('옆 칸은 끝없이 기다리지 않음: 시간이 지나면 닫고 \'아
   on('ui.open', async () => ({ value: { isPlaced: true, value: await shut } }) as never)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(mod.live?.sid).toBe('sess-me-1234') // 켜질 때 세션 번호를 적음(대표 n0038)
+  expect(Object.keys((mod as { lives?: Record<string, string> }).lives ?? {})).toEqual(['sess-me-1234']) // 세션마다 따로(대표 q33)
   const call = $.tool.call({ tool: 'mcp__session-board__ask', title: '확인', checks: ['가'] } as never)
   for (let i = 0; i < 400 && !mod.open; i++) await new Promise(r => setTimeout(r, 5))
   await clock.advance(ASK_WAIT_MS + 1000)

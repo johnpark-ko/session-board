@@ -406,3 +406,35 @@ test('대표 n0038·n0034·n0036: 켜질 때 적은 세션에 첫 말 · 전달 
     assert.equal((await g('e.pdf')).headers.get('content-type'), 'application/pdf', '화면이 이름만 보내도(docs/ 밖) 찾음');
   } finally { srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; }
 });
+
+test('대표 q33: ＋ 세션 — 열린 세션에 부탁 · 새 세션이 나타나면 그 이름 · 없으면 까닭 · 세션마다 따로 살아 있음', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-new-'));
+  const cmd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-new-ui-'));
+  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><head></head><body></body>');
+  const old = process.env.SB_COMMAND_DIR; process.env.SB_COMMAND_DIR = cmd;
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  const post = (k, b) => fetch(base + '/command/api/' + k, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(b) });
+  const state = async () => (await fetch(base + '/command/api/state')).json();
+  const modf = path.join(dir, '.claude/session-board/mod.json');
+  try {
+    assert.match(await (await fetch(base + '/command/')).text(), /＋ 세션/);
+    let r = await post('session-new', { name: '로그인', text: '로그인 고쳐 줘' }); assert.equal(r.status, 409); assert.match((await r.json()).error, /열린 Claude 세션이 없어요/);
+    assert.equal((await post('session-new', { name: '', text: 'x' })).status, 400);
+    fs.mkdirSync(path.dirname(modf), { recursive: true });
+    const t = new Date().toISOString(), t0 = new Date(Date.now() - 5000).toISOString();
+    fs.writeFileSync(modf, JSON.stringify({ lives: { olderses0001: t0, mainsess0001: t, gone0000001: '2000-01-01T00:00:00Z' } }));
+    record(dir, { session_id: 'mainsess0001', hook_event_name: 'UserPromptSubmit', prompt: '하던 일' }, t0);
+    r = await post('session-new', { name: '로그인 화면', text: '로그인 고쳐 줘' }); assert.equal(r.status, 200); assert.match((await r.json()).info, /여는 중/);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8')).at(-1);
+    assert.equal(box.sid, 'mainsess0001', '가장 최근에 살아 있던 세션에'); assert.match(box.text, /새 세션 열기 도구[\s\S]*작업 이름\(제목\): 로그인 화면[\s\S]*첫 지시: 로그인 고쳐 줘/);
+    let st = await state(); assert.ok(st.notes.some((n) => /새 세션 '로그인 화면' 여는 중/.test(n.text)));
+    assert.ok(!JSON.stringify(st).includes('start_session') && !st.notes.some((n) => /\[지휘판 ＋ 세션\]/.test(n.text)), '부탁 글 원문·도구 이름은 화면에 없음');
+    record(dir, { session_id: 'mainsess0001', hook_event_name: 'UserPromptSubmit', prompt: box.text }, new Date(Date.now() + 1000).toISOString());
+    assert.ok((await state()).flows.some((x) => x.ask === "🪟 새 세션 '로그인 화면' 열기(지휘판에서 부탁)"), '받은 부탁은 쉬운 한 줄로');
+    record(dir, { session_id: 'newsess00001', hook_event_name: 'UserPromptSubmit', prompt: '로그인 고쳐 줘' }, new Date(Date.now() + 2000).toISOString());
+    st = await state();
+    const f = st.flows.find((x) => x.ask === '로그인 고쳐 줘'); assert.match(f.flow, /^🪟 로그인 화면 · /); assert.equal(f.session, '로그인 화면');
+    assert.ok(!st.notes.some((n) => /여는 중/.test(n.text)), '나타나면 여는 중은 사라짐');
+    assert.ok(!st.flows.find((x) => x.ask === '하던 일').flow.startsWith('🪟'), '부탁한 세션은 이름이 안 붙음');
+  } finally { srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; }
+});

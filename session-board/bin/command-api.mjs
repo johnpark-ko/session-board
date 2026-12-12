@@ -5,6 +5,8 @@ import { KINDS } from './sb.mjs';
 
 const cut = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
+const NEW_HEAD = '[지휘판 ＋ 세션]';
+
 /** Claude 답의 마크다운 기호를 읽기 좋은 글로(대표 n0036 — 화면은 글자 그대로 그리므로): **굵게**·`코드`·# 제목·- 목록·[글](주소). */
 export function plainMd(t = '') {
   let fence = false;
@@ -29,6 +31,7 @@ export function statusOf(f, { openQ = false, ended = false } = {}) {
 /** 세션 지휘판 흐름 하나(지시 하나) → 지휘판 흐름 하나: 지시 → 일 단계(Claude 계획) → 끝(결과).
  *  dev(자세히): 예전처럼 도구 묶음 칸까지 · 기본은 사람이 읽는 단계만(대표 n0033·n0034). */
 export function flowOf(s, f0, i, now, { dev = false, openQ = false } = {}) {
+  if (String(f0.text ?? '').startsWith(NEW_HEAD)) { const nm = /작업 이름\(제목\): (.*?)(?:\s+첫 지시:|\n|$)/.exec(f0.text)?.[1]?.trim() || ''; f0 = { ...f0, text: `🪟 새 세션 '${nm}' 열기(지휘판에서 부탁)` }; } // 부탁 글 대신 쉬운 한 줄
   const f = !dev && f0.perm && f0.waiting && /^허락 기다림/.test(f0.waiting) ? { ...f0, waiting: `허락 기다림 — ${permName(f0.permTool)}${f0.permDesc ? ` · ${f0.permDesc}` : ''}` } : f0; // 기본: 도구 이름·명령 대신 쉬운 말
   const id = `${s.sid.slice(0, 8)}-${i}`;
   const steps = [], edges = [], log = [];
@@ -108,6 +111,12 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
     const fl = flowOf({ sid: 'queue000' }, qf, 0, now); fl.sid = ''; fl.queued = queued.map((x) => ({ id: x.id, at: x.ts, text: x.text }));
     flows.push({ ...fl, _f: { ...qf, reply: '' } });
   }
+  // '＋ 세션'(대표 q33): 부탁한 뒤 처음 나타난 새 세션 = 그 이름 · 아직 안 나타났으면 부탁한 세션의 흐름에 '여는 중'
+  const named = new Map(), waitingNew = [];
+  for (const r of (Array.isArray(ov.newSessions) ? ov.newSessions : [])) {
+    const s = sessions.filter((x) => x.sid !== r.via && x.start >= r.at && !named.has(x.sid)).sort((a, b) => (a.start < b.start ? -1 : 1))[0];
+    if (s) named.set(s.sid, r.name); else if (Date.parse(now) - Date.parse(r.at) < 30 * 60e3) waitingNew.push(r);
+  }
   const topics = mod.topics || {}; // 자동 분류(대표 q08 B): 작은 모델이 붙인 주제를 흐름 이름 앞에
   const ovTopics = ov.topics || {}, ovMoves = ov.moves || {}; // 화면에서 다시 분류·옮기기(대표 q29 A) — 도우미가 overrides.json 에 적음
   // 남은 질문(대표 n0032·n0036): 옆 칸 물음(mod.open) · 마무리 질문(wrap_up ask — 그 세션 마지막 지시가 끝났고 아직 다음 말이 없을 때) · 앱 창 묻기(AskUserQuestion)
@@ -117,7 +126,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
   const sentFor = (title, ts) => inbox.some((x) => x && x.kind === 'say' && x.ts >= ts && typeof x.text === 'string' && x.text.startsWith(`[지휘판에서 물음에 답함] ${title}\n`));
   const openKinds = (s, f, i) => [...(o && live && live.f === f ? ['mod'] : []), ...(i === s.flows.length - 1 && f.done && !f.cut && f.wrap?.ask && !sentFor(f.wrap.ask, f.wrap.ts) ? ['wrap'] : []),
     ...(f.auq && !f.auq.answered && !f.done && !f.auq.qs.every((q) => sentFor(q.q, f.auq.ts)) ? ['auq'] : [])];
-  for (const s of sessions) s.flows.forEach((f, i) => { const oq = openKinds(s, f, i); const fl = flowOf(s, f, i, now, { dev, openQ: oq.length > 0 }); fl._open = oq; const t = ovTopics[fl.id] || topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; flows.push({ ...fl, _f: f }); });
+  for (const s of sessions) s.flows.forEach((f, i) => { const oq = openKinds(s, f, i); const fl = flowOf(s, f, i, now, { dev, openQ: oq.length > 0 }); fl._open = oq; const t = ovTopics[fl.id] || topics[String(f.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)]; if (t) fl.flow = `[${t}] ${fl.flow}`; if (named.has(s.sid)) { fl.flow = `🪟 ${named.get(s.sid)} · ${fl.flow}`; fl.session = named.get(s.sid); } flows.push({ ...fl, _f: f }); });
   flows.sort((a, b) => (!!b.queued - !!a.queued) || (a.first < b.first ? 1 : -1)); // 밀린 말은 늘 맨 위
   const asks = Array.isArray(mod.asks) ? mod.asks : [];
   const inFlow = (fl, ts) => ts >= fl.first && (!fl.ended || ts <= fl.ended);
@@ -154,7 +163,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
   });
   // 지휘판에서 보낸 말의 전달 상태(대표 n0038): 그 세션에 같은 지시가 기록되면 '전달됨', 아직이면 그 세션 마지막 흐름에 '전달 대기'
   const key = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  inbox.filter((x) => x && x.kind === 'say' && x.sid && !x.queued && typeof x.text === 'string').slice(-30).forEach((p, j) => {
+  inbox.filter((x) => x && x.kind === 'say' && x.sid && !x.queued && typeof x.text === 'string' && !x.text.startsWith(NEW_HEAD)).slice(-30).forEach((p, j) => { // ＋ 세션 부탁은 '여는 중' 말로 따로
     const mine = flows.filter((x) => x.sid === p.sid && !x.queued);
     const got = mine.find((x) => x.first >= p.ts && key(x._f.text) === key(p.text));
     if (got) { const d = got.steps[0]; d.title = `📨 ${d.title}`; d.summary = `${d.summary}\n\n(지휘판에서 보냄 · 전달됨)`; got.delivered = '전달됨'; return; }
@@ -163,6 +172,9 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
     notes.push({ id: 'np' + String(j + 1).padStart(3, '0'), at: p.ts, flow: fl ? fl.id : null, step: fl ? fl.steps[fl.steps.length - 1].id : 's1', order: true, auto: false, read: true, readAt: p.ts,
       text: `${p.text}\n\n(⏳ 전달 대기 — Claude 가 하던 일을 마치면 받아요)` });
   });
+  waitingNew.forEach((r, j) => { const fl = flows.filter((x) => x.sid === r.via).sort((a, b) => (a.first < b.first ? 1 : -1))[0];
+    notes.push({ id: 'ns' + String(j + 1).padStart(3, '0'), at: r.at, flow: fl ? fl.id : null, step: fl ? fl.steps[fl.steps.length - 1].id : 's1', order: true, auto: false, read: true, readAt: r.at,
+      text: `🪟 새 세션 '${r.name}' 여는 중 — 이 세션 Claude 가 앱에 새 세션을 열면 지휘판에 그 이름으로 보여요(앱이 확인 카드를 띄우면 한 번 눌러 주세요)\n첫 지시: ${r.text}` }); });
   const steps = flows.flatMap((x) => x.steps);
   const count = (st) => steps.filter((x) => x.status === st).length;
   // 맨 위 '내 차례'(대표 n0036): 답을 기다리는 질문·허락 — 그 흐름 끝 칸으로 가서 바로 답함

@@ -393,23 +393,44 @@ export function readInbox(projectDir) { try { const l = JSON.parse(fs.readFileSy
 /** 화면 왼쪽 아래 작은 스위치 '자세히(개발용)'(대표 n0034): 켜면 도구 칸·도구 이름·명령·오류 원문까지 · 기본은 꺼짐. 바꾸면 화면을 다시 읽음. */
 export function devSwitch(on) {
   return `<button id="sb-dev" type="button" aria-pressed="${on}" title="켜면 도구 이름·명령·오류 원문까지 보여요(개발용)" style="position:fixed;left:10px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4b;background:${on ? '#2b3a55' : '#1b1e25'};color:${on ? '#cfe0ff' : '#9aa3b2'};cursor:pointer;opacity:.85">🛠 자세히 ${on ? '켜짐' : '꺼짐'}</button>`
-    + `<script>document.getElementById('sb-dev').onclick=function(){fetch('api/dev',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({on:${!on}})}).then(function(){location.reload()})}</script>`;
+    + `<script>document.getElementById('sb-dev').onclick=function(){fetch('api/dev',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({on:${!on}})}).then(function(){location.reload()})}</script>` + NEW_SESSION_UI;
 }
+
+/** '＋ 세션' 단추와 작은 칸(대표 q33): 작업 이름 · 첫 지시 → api/session-new. 화면 원본은 그대로 두고 도우미가 얹음. */
+const NEW_SESSION_UI = '<button id="sb-new" type="button" title="이 폴더에 열린 세션이 앱에 새 세션을 열어 줘요" style="position:fixed;left:118px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a5a8a;background:#1b2740;color:#cfe0ff;cursor:pointer">＋ 세션</button>'
+  + '<form id="sb-newf" hidden style="position:fixed;left:10px;bottom:44px;z-index:60;width:300px;padding:12px;border-radius:10px;border:1px solid #3a3f4b;background:#1b1e25;color:#e6e8ee;font:13px system-ui,sans-serif;box-shadow:0 6px 24px #0008">'
+  + '<b>새 세션 열기</b><label style="display:block;margin:8px 0 2px">작업 이름</label><input name="name" maxlength="40" required placeholder="예: 로그인 화면 고치기" style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">'
+  + '<label style="display:block;margin:8px 0 2px">첫 지시</label><textarea name="text" rows="3" maxlength="2000" required style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
+  + '<p id="sb-newm" style="margin:6px 0;color:#b9bfcc;font-size:12px"></p><div style="display:flex;gap:6px;justify-content:flex-end"><button type="button" id="sb-newx" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">닫기</button><button style="padding:4px 12px;border-radius:6px;border:0;background:#4a7bd0;color:#fff">열기</button></div></form>'
+  + '<script>(function(){var b=document.getElementById("sb-new"),f=document.getElementById("sb-newf"),m=document.getElementById("sb-newm");'
+  + 'b.onclick=function(){f.hidden=!f.hidden;m.textContent="";if(!f.hidden)f.name.focus()};document.getElementById("sb-newx").onclick=function(){f.hidden=true};'
+  + 'f.onsubmit=function(e){e.preventDefault();m.textContent="보내는 중…";fetch("api/session-new",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:f.name.value,text:f.text.value})})'
+  + '.then(function(r){return r.json().then(function(j){if(r.ok){m.textContent=j.info;f.reset()}else m.textContent=j.error||"보내지 못했어요"})}).catch(function(){m.textContent="보내지 못했어요"})}})()</script>';
+
 
 /** 세션 시작 안내에 넣는 약속(대표 n0036): 새 HTML 문서·시안은 어두운 바탕 · 지휘판이 단계·결과를 읽는 곳. */
 export const START_RULES = '[세션 지휘판 약속] ① HTML 문서나 시안을 새로 만들 때는 어두운 바탕(예: #14161b)에 밝은 글자(예: #e6e8ee)로 — 본문·표·코드·링크 모두 배경과 명암비 4.5:1 이상. 사용자가 밝은 바탕을 따로 말하면 그 말을 따름. '
   + '② 여러 단계 일은 할 일 계획 도구(update_plan 등)에 쉬운 말로 단계를 적고, 끝에 결과를 한두 줄로 요약 — 지휘판이 그것을 단계·결과로 보여 줌.';
 
-export function liveSid(projectDir, now = Date.now()) {
-  const l = readMod(projectDir).live; return l && l.sid && now - Date.parse(l.at) < 90e3 ? String(l.sid).slice(0, 12) : '';
+export function liveSid(projectDir, now = Date.now()) { return liveSids(projectDir, now)[0] || ''; }
+/** 살아 있는 세션 모두(최근 순 · 90초 안에 적힘) — mod.lives(세션마다) 와 예전 mod.live. */
+export function liveSids(projectDir, now = Date.now()) {
+  const m = readMod(projectDir), all = { ...(m.lives || {}) }; if (m.live?.sid && !all[m.live.sid]) all[m.live.sid] = m.live.at;
+  return Object.entries(all).filter(([, at]) => now - Date.parse(at) < 90e3).sort((a, b) => (a[1] < b[1] ? 1 : -1)).map(([sid]) => String(sid).slice(0, 12));
+}
+/** '＋ 세션'(대표 q33): 열린 세션 Claude 에게 앱의 새 세션 열기를 부탁하는 말. */
+export function newSessionText(name, text) {
+  return `[지휘판 ＋ 세션] 사용자가 지휘판에서 새 세션을 열어 달라고 했어요. 앱의 새 세션 열기 도구로(이 폴더에서 · 사용자가 시킨 일 · 새로 시작) 아래 작업 이름을 제목으로, 첫 지시를 그대로 넘겨 새 세션을 열어 주세요. `
+    + `도구가 없거나 거절되면 그 까닭을 한 줄로 답해 주세요. 지금 하던 일은 그대로 이어가요.\n작업 이름(제목): ${name}\n첫 지시: ${text}`;
 }
 
 export function pushInbox(projectDir, item) {
   const file = path.join(dataDir(projectDir), 'inbox.json');
   let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
-  list.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: new Date().toISOString(), ...item });
+  const it = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: new Date().toISOString(), ...item }; list.push(it);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file + '.tmp', JSON.stringify(list.slice(-50))); fs.renameSync(file + '.tmp', file);
+  return it;
 }
 
 /** 보기 도우미(대표 n0668): 인앱 브라우저는 PC 파일을 한 번 찍은 사진처럼만 보여 줘서 저절로 새로 고침이 안 됨 →
@@ -531,6 +552,17 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     }
     if (sub === '/api/ui-view' && req.method === 'POST') { // 보기 설정(펼침·탭)을 이 도우미에도 — 다른 브라우저에서 열어도 같게(대표 q29 A)
       return readBody(req, res, (b) => { if (!b.at) return [400, { error: '모양이 달라요' }]; fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(uiFile, JSON.stringify(b)); return [200, { ok: true }]; }, 64000);
+    }
+    if (sub === '/api/session-new' && req.method === 'POST') { // '＋ 세션'(대표 q33): 열린 세션이 앱에 새 세션을 열게 부탁
+      return readBody(req, res, (b) => {
+        const name = String(b.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40), text = String(b.text ?? '').trim().slice(0, 2000);
+        if (!name || !text) return [400, { error: '작업 이름과 첫 지시를 둘 다 적어 주세요' }];
+        const via = liveSids(projectDir)[0];
+        if (!via) return [409, { error: '지금 이 폴더에 열린 Claude 세션이 없어요 — 앱에서 이 폴더로 세션을 하나 열면, 그 세션이 새 세션을 열어 줘요' }];
+        const it = pushInbox(projectDir, { kind: 'say', sid: via, text: newSessionText(name, text) });
+        patchOv(projectDir, (o) => { o.newSessions = [...(o.newSessions || []), { id: it?.id || String(Date.now()), name, text: text.slice(0, 200), via, at: new Date().toISOString() }].slice(-30); });
+        return [200, { ok: true, info: `'${name}' 세션을 여는 중 — 열린 세션 Claude 가 앱에 새 세션을 열면 지휘판에 그 이름으로 보여요(앱이 확인 카드를 띄우면 한 번 눌러 주세요)` }];
+      });
     }
     if (sub === '/api/dev' && req.method === 'POST') { // '자세히(개발용)' 켜고 끄기(대표 n0034) — 기본은 꺼짐
       return readBody(req, res, (b) => { patchOv(projectDir, (o) => { o.dev = !!b.on; }); return [200, { ok: true, dev: !!b.on }]; });

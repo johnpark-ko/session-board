@@ -124,7 +124,7 @@ export const register: Register = on => {
     // 흐름 화면에서 시안을 고르면(보기 도우미가 inbox.json 에 적음) → 이 세션에 전함. 처음 켤 때는 지금까지 것은 건너뜀
     if (!(await read($, pickedUpTo))) await update($, pickedUpTo, () => new Date().toISOString())
     // 켜질 때 세션 번호를 적어 둠(대표 n0038): 아직 지시 기록이 없어도 지휘판이 이 세션에 첫 말을 보낼 수 있게 · 30초마다 '살아 있음'
-    const live = async () => { try { const sid = (await $.session.id()).slice(0, 12); await patchMod($, m => { m.live = { sid, at: new Date().toISOString() } }) } catch {} }
+    const live = async () => { try { const sid = (await $.session.id()).slice(0, 12); const at = new Date().toISOString(); await patchMod($, m => { m.live = { sid, at }; const old = Date.now() - 86400e3; m.lives = Object.fromEntries([...Object.entries(m.lives ?? {}).filter(([k, t]) => k !== sid && Date.parse(t) > old), [sid, at]].slice(-20)) }) } catch {} } // 세션마다 따로(대표 q33 — 여러 세션 중 고르기)
     await live()
     let beat = 0
     $.clock.every(3000, async () => {

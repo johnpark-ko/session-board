@@ -20,6 +20,7 @@ export type ModFile = {
   /** 전한 우편함 말 번호(밀린 말을 두 번 전하지 않게 · 화면의 '밀린 말' 셈) */
   delivered?: string[]
   live?: { sid: string; at: string }
+  lives?: Record<string, string>
 }
 
 declare module 'claude-code' {
