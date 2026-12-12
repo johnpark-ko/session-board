@@ -8,7 +8,8 @@
 <meta name="board-doc" content="seven-features-2026-12-12.html">
 <meta name="board-tabs" content='[
  {"id":"classify","title":"자동 분류","req":"n0010","isNew":true,"options":[{"id":"A","label":"낱말로 묶기(사용량 없음)","rec":true},{"id":"B","label":"작은 모델로 묶기(더 정확 · 사용량 조금)"}],"keep":false,"drop":false},
- {"id":"timeline","title":"세션 타임라인","req":"n0010","isNew":true,"options":[{"id":"A","label":"지시마다 한 줄 + 칸 막대","rec":true},{"id":"B","label":"한 줄에 지시 색 구간"}],"keep":false,"drop":false},
+ {"id":"timeline","title":"세션 타임라인(1회차)","req":"n0010","isNew":true,"options":[{"id":"A","label":"지시마다 한 줄 + 칸 막대","rec":true},{"id":"B","label":"한 줄에 지시 색 구간"}],"keep":false,"drop":false,"done":"A"},
+ {"id":"timeline-r2","title":"2회차 세션 타임라인","req":"n0011","options":[{"id":"A","label":"지휘판 타임라인과 같게(시안·문서 단추)","rec":true},{"id":"B","label":"한 줄에 지시 색 구간"}],"keep":false,"drop":false},
  {"id":"talk","title":"대화","req":"n0010","isNew":true,"options":[{"id":"A","label":"오른쪽 칸의 대화 탭","rec":true},{"id":"B","label":"흐름 그림 아래 말풍선"}],"keep":false,"drop":false},
  {"id":"docs","title":"문서","req":"n0010","isNew":true,"options":[{"id":"A","label":"오른쪽 목록 → 가운데에서 읽기","rec":true},{"id":"B","label":"새 창으로 열기"}],"keep":false,"drop":false},
  {"id":"mock","title":"시안","req":"n0010","isNew":true,"options":[{"id":"A","label":"가운데에 시안 + 고르기 단추","rec":true},{"id":"B","label":"옆 칸 물음으로만 고르기"}],"keep":false,"drop":false},
@@ -113,6 +114,25 @@ p{margin:0 0 6px}
 .input{border:1px solid var(--ln);border-radius:12px;padding:10px;color:var(--tx2);font-size:13px}
 .note{font-size:12px;color:var(--tx2)}
 @media (max-width:760px){.cols{grid-template-columns:1fr}}
+.tld{position:relative;margin:0;padding:0 0 0 24px;max-width:660px}
+.tld::before{content:"";position:absolute;left:9px;top:6px;bottom:6px;width:2px;background:var(--dv)}
+.tld>li{list-style:none;position:relative;margin:0 0 14px}
+.tld>li::before{content:"";position:absolute;left:-20px;top:6px;width:12px;height:12px;border-radius:50%;background:#B39DDB;border:2px solid var(--bg)}
+.tld>li.wait::before{background:#FFB74D}.tld>li.done::before{background:#9aa5ae}.tld>li.fin::before{background:var(--dv)}
+.tld .h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tld .t{font-size:11px;color:var(--tx2);min-width:74px}.tld .dur{font-size:11px;color:var(--tx2);margin-left:auto}
+.tld .q{margin:3px 0 6px 80px;font-size:12px;color:var(--tx2);font-style:italic}
+.tld .kids{margin-left:80px;display:flex;flex-direction:column;gap:8px}
+.tld .it{background:var(--sf);border:1px solid var(--dv);border-radius:10px;padding:8px 10px}
+.tld .it.run{border-color:var(--pr);box-shadow:0 0 0 3px var(--prs)}.tld .it.wait{border-color:#E69500}.tld .it.err{border-color:var(--bad)}.tld .it.done{opacity:.9}
+.tld .sm{margin:4px 0 0;font-size:12.5px}.tld .mt{margin:6px 0 0;display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--tx2)}
+.tld .act{margin:6px 0 0;font-size:12px;font-weight:800;color:#C26A00}
+.chip{font-size:11px;font-weight:800;border-radius:999px;padding:0 8px;border:1px solid var(--dv)}.chip.run{color:var(--pr);border-color:var(--pr)}.chip.wait{color:#C26A00;border-color:#C26A00}.chip.done{color:var(--tx2)}.chip.err{color:var(--bad);border-color:var(--bad)}
+.bds{display:inline-flex;gap:4px;margin-left:auto}.bdg{position:relative;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;border:1px solid var(--dv);background:var(--bg);font-size:14px;cursor:pointer}
+.bdg sup{position:absolute;top:-5px;right:-5px;font-size:10px;font-weight:800;background:var(--bad);color:#fff;border-radius:999px;padding:0 4px;line-height:14px}
+.spin{display:inline-block;width:10px;height:10px;border:2px solid var(--pr);border-right-color:transparent;border-radius:50%;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.who{font-size:11px;color:#7c3aed;font-weight:800}
+@media (max-width:760px){.tld .q,.tld .kids{margin-left:0}.tld .t{min-width:0}}
 </style>
 </head>
 <body>
@@ -147,6 +167,34 @@ p{margin:0 0 6px}
       <div data-option="B"><div class="app"><div class="app-top">⏱ 세션 타임라인</div><div class="pad tl">
         <div class="tt" style="height:26px"><i class="c5" style="left:2%;width:8%"></i><i class="c1" style="left:12%;width:33%"></i><i class="c3" style="left:55%;width:25%"></i></div>
         <p class="note">한 줄에 지시마다 색 구간 — 쉬는 시간이 한눈에. 지시 안에서 무엇을 했는지는 안 보임.</p>
+      </div></div></div>
+    </section>
+
+    <section class="mt-pane" data-tab="timeline-r2">
+      <div data-option="*" class="box"><b>2회차 — 대표님 말씀(n0011)</b>: 지금 쓰는 지휘판 타임라인 보기와 똑같이, 시안 단추·문서 단추도 모두 같게. 지시마다 세로 줄에 점 하나, 그 아래 일 칸 카드 · 칸 오른쪽 위 🎨 시안 · 📄 문서 · ✅ 확인 단추(누르면 바로 그 시안·문서·체크리스트) · 맨 위가 최근.</div>
+      <div data-option="A"><div class="app"><div class="app-top">⏱ 타임라인 <span class="grow"></span><span class="pill wait">👤 내 차례 1</span></div><div class="pad">
+        <ol class="tld">
+          <li class="wait">
+            <div class="h"><span class="t">12/12 10:20</span><b>로그인 고쳐 줘</b><span class="chip wait">대표 대기</span><span class="bds"><span class="bdg" title="시안">🎨<sup>1</sup></span><span class="bdg" title="문서">📄</span></span><span class="dur">기다리는 중 · 8분째</span></div>
+            <p class="q">“로그인 고쳐 줘 — 틀린 비밀번호면 빨간 글”</p>
+            <div class="kids">
+              <div class="it wait"><div class="h"><b>✅ 확인</b><span class="chip wait">대표 대기</span><span class="bds"><span class="bdg" title="확인할 것">✅<sup>2</sup></span></span></div><button class="act" style="background:none;border:0;padding:0">▶ 내 차례 — 확인할 것 2개 보기</button></div>
+              <div class="it run"><div class="h"><span class="spin"></span><b>⚙️ 명령 실행</b><span class="chip run">하는 중</span><span class="bds"></span></div><p class="sm">npm test — 시험 1개 다시</p><p class="mt"><span>10:26 → 지금</span></p></div>
+              <div class="it done"><div class="h"><b>🎨 오류 글 자리 시안</b><span class="chip done">끝</span><span class="bds"><span class="bdg" title="시안 열기">🎨</span></span></div><p class="sm">A: 입력칸 아래 · B: 화면 위 띠</p><p class="mt"><span>10:22 → 10:24</span></p></div>
+              <div class="it done"><div class="h"><b>✏️ 고치기 2</b><span class="who">👥 Explore 도움</span><span class="chip done">끝</span><span class="bds"><span class="bdg" title="문서 열기">📄</span></span></div><p class="sm">login.js · auth.js — 로그인 고친 것 정리.md</p><p class="mt"><span>10:20 → 10:22</span></p></div>
+            </div>
+          </li>
+          <li class="done">
+            <div class="h"><span class="t">12/12 10:02</span><b>시험 다시 돌려 줘</b><span class="chip done">끝</span><span class="dur">1분</span></div>
+            <div class="kids"><div class="it done"><div class="h"><b>⚙️ 명령 실행</b><span class="chip done">끝</span></div><p class="mt"><span>10:02 → 10:03</span></p></div></div>
+          </li>
+          <li class="fin"><div class="h"><span class="t">맨 끝</span><b>✅ 확인</b><span class="chip wait">대표 대기</span></div><button class="act" style="background:none;border:0;padding:0;margin-left:80px">▶ 확인할 것 2개 — 누르면 체크리스트</button></li>
+        </ol>
+        <p class="note">🎨 누르면 가운데에 그 시안이 열리고 고르기 단추 · 📄 누르면 가운데에서 문서 읽기 · ✅ 누르면 체크리스트(맞음/다름). 숫자 = 답 기다리는 것. 하는 중인 칸은 도는 원과 빛 테두리.</p>
+      </div></div></div>
+      <div data-option="B"><div class="app"><div class="app-top">⏱ 세션 타임라인</div><div class="pad tl">
+        <div class="tt" style="height:26px"><i class="c5" style="left:2%;width:8%"></i><i class="c1" style="left:12%;width:33%"></i><i class="c3" style="left:55%;width:25%"></i></div>
+        <p class="note">(1회차 B안 그대로) 한 줄에 지시마다 색 구간.</p>
       </div></div></div>
     </section>
 
