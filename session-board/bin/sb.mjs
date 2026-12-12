@@ -207,6 +207,16 @@ export function record(projectDir, hookInput, now) {
   return e;
 }
 
+// 지휘판 화면에 얹는 작은 손질(화면 파일은 그대로 두고 index.html 을 줄 때만):
+//   상황판 서버만 하는 [앱 업데이트] 숨김 · 761~1100px(앱 안 브라우저 등)에서 오른쪽 칸이 가운데를 덮던 것(대표 n0019 ⑤) — 양쪽 칸을 좁힘
+const FIT_CSS = 'header .au{display:none!important}header .logo{white-space:nowrap}'
+  + '@media (min-width:761px) and (max-width:1100px){.app{--lw:190px!important;--pw:min(320px,36vw)!important}header .at{display:none!important}header .proj{max-width:210px;overflow:hidden}}';
+const DOC_CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
+const UPLOAD_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+const UPLOAD_NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp|pdf)$/;
+const UPLOAD_MAX = 8 * 1024 * 1024;
+const uploadDir = (projectDir) => path.join(dataDir(projectDir), 'uploads');
+
 /** 프로젝트마다 늘 같은 번호(7700~7799) — 다시 열어도 같은 주소. */
 export function portOf(projectDir) { let h = 0; for (const c of path.resolve(projectDir)) h = (h * 31 + c.codePointAt(0)) >>> 0; return 7700 + (h % 100); }
 
@@ -272,15 +282,40 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       const t = setInterval(() => { bump(); const now = sig(); if (now !== last) { last = now; res.write('event: event\ndata: {}\n\n'); } else res.write(': ping\n\n'); }, 2000);
       req.on('close', () => clearInterval(t)); return;
     }
+    // 보내기는 이 화면에서만(대표 n0019 ③): Origin 이 꼭 이 도우미 주소여야 — 문서·시안(샌드박스라 Origin 이 null)이나 다른 곳은 못 보냄
+    if (req.method === 'POST' && req.headers.origin !== own()) return json(res, 403, { error: '이 화면에서 보낸 것만 받아요' });
+    if (sub === '/api/upload' && req.method === 'POST') { // 첨부(대표 n0019 ④): 그림·PDF 를 이 프로젝트 기록 폴더 안에 — 이름만 돌려줌
+      const ext = UPLOAD_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()];
+      if (!ext) return json(res, 415, { error: '그림(png·jpg·gif·webp)이나 PDF 만 올릴 수 있어요' });
+      const parts = []; let size = 0, over = false;
+      req.on('data', (c) => { size += c.length; if (size > UPLOAD_MAX) { over = true; req.destroy(); } else parts.push(c); });
+      req.on('close', () => { if (over && !res.headersSent) json(res, 413, { error: '8MB 까지만 올릴 수 있어요' }); });
+      req.on('end', () => {
+        if (over || !size) return json(res, over ? 413 : 400, { error: over ? '8MB 까지만 올릴 수 있어요' : '빈 파일이에요' });
+        const name = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        fs.mkdirSync(uploadDir(projectDir), { recursive: true }); fs.writeFileSync(path.join(uploadDir(projectDir), name), Buffer.concat(parts));
+        json(res, 200, { ok: true, name });
+      });
+      return;
+    }
     if (sub === '/api/note' && req.method === 'POST') { // 지휘판에서 쓴 말 → 그 흐름의 세션 Claude 에게(지휘판 안 대화와 같은 길)
-      if (req.headers.origin && req.headers.origin !== own()) return json(res, 403, { error: '이 화면에서 보낸 것만 받아요' });
       return readBody(req, res, (b) => {
-        const text = String(b.text ?? '').trim(); if (!text || text.length > 2000) return [400, { error: '보낼 말이 없거나 너무 길어요' }];
+        const files = (Array.isArray(b.images) ? b.images : []).map(String).filter((n) => UPLOAD_NAME.test(n) && fs.existsSync(path.join(uploadDir(projectDir), n))).slice(0, 10);
+        let text = String(b.text ?? '').trim(); if ((!text && !files.length) || text.length > 2000) return [400, { error: '보낼 말이 없거나 너무 길어요' }];
+        if (files.length) text += `\n\n[지휘판에서 붙인 파일 ${files.length}개 — Read 로 열어 보세요]\n` + files.map((n) => path.join(uploadDir(projectDir), n)).join('\n');
         const { sessions, state } = stateNow();
         const fl = state.flows.find((x) => x.id === b.flow) || state.flows[0];
         const sid = fl ? fl.sid : sessions[0]?.sid; if (!sid) return [400, { error: '받을 세션이 없어요' }];
         pushInbox(projectDir, { kind: 'say', sid, text }); return [200, { ok: true }];
       });
+    }
+    const up = /^\/api\/upload\/([^/]+)$/.exec(sub); // 올린 그림 다시 보기(화면의 작은 그림)
+    if (up) {
+      const n = decodeURIComponent(up[1]); let body;
+      if (!UPLOAD_NAME.test(n)) { res.writeHead(404); return res.end(); }
+      try { body = fs.readFileSync(path.join(uploadDir(projectDir), n)); } catch { res.writeHead(404); return res.end(); }
+      const type = Object.keys(UPLOAD_TYPES).find((t) => UPLOAD_TYPES[t] === n.split('.').pop());
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" }); return res.end(body);
     }
     if (sub.startsWith('/api/') && req.method === 'POST') return json(res, 200, { ok: true }); // 답·닫기 등 — 이 화면에선 남길 곳 없음
     if (sub.startsWith('/api/')) return json(res, 200, emptyOf(sub.slice(5), name));
@@ -290,7 +325,8 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       let rel = decodeURIComponent(mm[2]); if (!ok.has(rel) && rel.startsWith('docs/reports/') && ok.has(rel.slice(13))) rel = rel.slice(13); // 지휘판이 docs/ 밖 문서에 붙이는 앞붙이
       if (!ok.has(rel) || path.relative(projectDir, path.resolve(projectDir, rel)).startsWith('..')) { res.writeHead(404); return res.end(); }
       let body; try { body = fs.readFileSync(path.join(projectDir, rel)); } catch { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': /\.html?$/i.test(rel) ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      // 문서·시안 안 프로그램은 샌드박스(남의 출처)로만 — 이 화면인 척 말을 보내지 못함(대표 n0019 ③ · 0.5.0 /doc 과 같은 머리)
+      res.writeHead(200, { 'content-type': /\.html?$/i.test(rel) ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': DOC_CSP });
       return res.end(body);
     }
     // 화면 파일(지휘판 dist) — 그 폴더 밖으로 못 나감
@@ -299,6 +335,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (!dir || path.relative(dir, full).startsWith('..')) { res.writeHead(404); return res.end(); }
     let body; try { body = fs.readFileSync(full); } catch { res.writeHead(404); return res.end('지휘판 화면 파일이 없어요'); }
     const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' }[path.extname(full).toLowerCase()] || 'application/octet-stream';
+    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('</head>', `<style id="sb-fit">${FIT_CSS}</style></head>`));
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); return res.end(body);
   }
   bump();

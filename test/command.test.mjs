@@ -50,7 +50,7 @@ test('기다리는 흐름: 내 차례 · 아직 답 없는 말은 지시 칸에'
 test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 쓴 말은 그 세션 우편함에', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-cmd-'));
   const cmd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-cmd-ui-'));
-  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><title>지휘판</title>');
+  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><head><title>지휘판</title></head>');
   fs.mkdirSync(path.join(dir, 'docs/design'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'docs/design/a.html'), '<meta name="board-options" content="A: 하나|B: 둘"><p>시안</p>');
   fs.writeFileSync(path.join(dir, 'secret.md'), '비밀');
@@ -59,7 +59,8 @@ test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 
   const old = process.env.SB_COMMAND_DIR; process.env.SB_COMMAND_DIR = cmd;
   const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
   try {
-    assert.match(await (await fetch(base + '/command/')).text(), /<title>지휘판/);
+    const idx = await (await fetch(base + '/command/')).text();
+    assert.match(idx, /<title>지휘판/); assert.match(idx, /<style id="sb-fit">/, '좁은 화면 손질(대표 n0019 ⑤)');
     assert.equal((await fetch(base + '/command/../../secret.md')).status, 404);
     assert.equal((await fetch(base + '/command/%2e%2e/%2e%2e/secret.md')).status, 404, '화면 폴더 밖으로 못 나감');
     const st = await (await fetch(base + '/command/api/state?project=x')).json();
@@ -67,14 +68,27 @@ test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 
     assert.equal(st.flows[0].steps[1].mocks[0].mock, 'docs/design/a.html', '시안이 쓴 칸에 걸림');
     const ms = await (await fetch(base + '/command/api/mockups')).json();
     assert.deepEqual(ms.mockups[0].options.map((o) => o.key), ['A', 'B']);
-    assert.equal((await fetch(base + '/command/mockup/x/' + encodeURIComponent('docs/design/a.html'))).status, 200);
+    const mr = await fetch(base + '/command/mockup/x/' + encodeURIComponent('docs/design/a.html'));
+    assert.equal(mr.status, 200); assert.match(mr.headers.get('content-security-policy'), /^sandbox allow-scripts;/, '시안 안 프로그램은 샌드박스(대표 n0019 ③)');
     assert.equal((await fetch(base + '/command/doc/x/secret.md')).status, 404, '기록에 없는 문서는 안 열림');
     const note = (body, headers = { origin: base, 'content-type': 'application/json' }) => fetch(base + '/command/api/note?project=x', { method: 'POST', headers, body: JSON.stringify(body) });
     const r = await note({ flow: st.flows[0].id, text: '파란색으로' });
     assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /json/);
     assert.equal((await note({ text: '몰래' }, { origin: 'http://evil.example' })).status, 403);
+    assert.equal((await note({ text: 'Origin 없음' }, { 'content-type': 'application/json' })).status, 403, 'Origin 없는 것도 안 받음');
+    assert.equal((await note({ text: '문서 안에서' }, { origin: 'null', 'content-type': 'application/json' })).status, 403, '샌드박스 문서(null)도 안 받음');
+    // 첨부(대표 n0019 ④): 올리면 이름 · 말과 함께 보내면 Claude 에게 파일 위치로
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    const upr = await fetch(base + '/command/api/upload?project=x', { method: 'POST', headers: { origin: base, 'content-type': 'image/png' }, body: png });
+    const { name } = await upr.json(); assert.match(name, /\.png$/);
+    assert.equal((await fetch(base + '/command/api/upload?project=x', { method: 'POST', headers: { origin: base, 'content-type': 'text/html' }, body: '<script>' })).status, 415);
+    assert.equal((await fetch(base + '/command/api/upload/' + name)).status, 200);
+    assert.equal((await fetch(base + '/command/api/upload/' + encodeURIComponent('../events.jsonl'))).status, 404);
+    assert.equal((await note({ flow: st.flows[0].id, text: '이 그림처럼', images: [name, '../../x.png'] })).status, 200);
     const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
-    assert.deepEqual(box.map((x) => [x.kind, x.sid, x.text]), [['say', 's1', '파란색으로']]);
+    assert.deepEqual(box.map((x) => [x.kind, x.sid]), [['say', 's1'], ['say', 's1']]);
+    assert.equal(box[0].text, '파란색으로');
+    assert.match(box[1].text, /^이 그림처럼\n\n\[지휘판에서 붙인 파일 1개/); assert.ok(box[1].text.endsWith(path.join(dir, '.claude/session-board/uploads', name)), '붙인 파일 위치 · 이상한 이름은 버림');
     assert.deepEqual((await (await fetch(base + '/command/api/permissions')).json()).pending, []);
   } finally {
     srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old;
