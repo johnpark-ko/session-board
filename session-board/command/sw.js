@@ -1,6 +1,6 @@
 // 지휘판 PWA 서비스 워커 — 폰 홈 화면 설치·빠른 열기용. 자료(/api)·시안·문서는 늘 서버에서(저장 안 함).
 // VERSION 은 빌드할 때 vite.config.js 가 바꿔 넣는다(바뀌면 옛 저장분을 지움).
-const VERSION = '1797053751986';
+const VERSION = '1797096869305';
 const CACHE = 'command-' + VERSION;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => {

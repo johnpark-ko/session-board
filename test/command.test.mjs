@@ -93,6 +93,21 @@ test('도우미 /command/: 화면 파일 · 자료 · 시안 · 지휘판에서 
     assert.deepEqual(box.map((x) => [x.kind, x.sid]), [['say', 's1'], ['say', 's1']]);
     assert.equal(box[0].text, '파란색으로');
     assert.match(box[1].text, /^이 그림처럼\n\n\[지휘판에서 붙인 파일 1개/); assert.ok(box[1].text.endsWith(path.join(dir, '.claude/session-board/uploads', name)), '붙인 파일 위치 · 이상한 이름은 버림');
+    // 대표 n0682: 긴 지시(글자 제한 없음 · 10만 자) · 글 파일(txt·md) 첨부 — 바른 UTF-8 이고 NUL 없을 때만 · 보여 줄 때는 글로만
+    const up = (type, body) => fetch(base + '/command/api/upload?project=x', { method: 'POST', headers: { origin: base, 'content-type': type }, body });
+    const long = '가'.repeat(50000);
+    assert.equal((await note({ flow: st.flows[0].id, text: long })).status, 200, '5만 자 지시도 받음');
+    assert.equal((await note({ flow: st.flows[0].id, text: 'x'.repeat(100001) })).status, 400, '10만 자 넘으면 안 받음');
+    const md = await up('text/markdown; charset=utf-8', '# 메모\n- 하나'); assert.equal(md.status, 200); const mdName = (await md.json()).name; assert.match(mdName, /\.md$/);
+    const txt = await up('text/plain', '그냥 글'); assert.equal(txt.status, 200); assert.match((await txt.json()).name, /\.txt$/);
+    assert.equal((await up('text/plain', Buffer.from([0x61, 0x00, 0x62]))).status, 415, 'NUL 이 든 것은 글이 아님');
+    assert.equal((await up('text/markdown', Buffer.from([0xff, 0xfe, 0x41]))).status, 415, '바른 UTF-8 이 아니면 안 받음');
+    const shown = await fetch(base + '/command/api/upload/' + mdName);
+    assert.equal(shown.headers.get('content-type'), 'text/plain; charset=utf-8'); assert.equal(shown.headers.get('x-content-type-options'), 'nosniff'); assert.equal(await shown.text(), '# 메모\n- 하나');
+    assert.equal((await note({ flow: st.flows[0].id, text: '이 메모대로', images: [mdName] })).status, 200);
+    const box2 = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.equal(box2.find((x) => x.text.length > 40000).text, long, '긴 지시는 자르지 않고 그대로');
+    assert.ok(box2.at(-1).text.endsWith(path.join(dir, '.claude/session-board/uploads', mdName)), '글 파일도 위치로 전함');
     assert.deepEqual((await (await fetch(base + '/command/api/permissions')).json()).pending, []);
   } finally {
     srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old;

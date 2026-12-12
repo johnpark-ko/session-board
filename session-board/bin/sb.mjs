@@ -305,8 +305,15 @@ export function fileCard(rel, size) {
     + `<div class="c"><b>${esc(name)}</b><br>${KIND_NAME[name.split('.').pop().toLowerCase()] || '파일'} · ${kb}<br><br>지휘판 안에서는 열 수 없어요 — 내려받아 그 프로그램으로 열어 주세요.<br><br><a href="?dl=1" download="${esc(name)}">⬇ 내려받기</a><br><small style="color:#b9bfcc">${esc(rel)}</small></div>`;
 }
 const DOC_CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
-const UPLOAD_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf' };
-const UPLOAD_NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp|pdf)$/;
+const UPLOAD_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf', 'text/plain': 'txt', 'text/markdown': 'md' }; // 글 파일도(대표 n0682)
+const UPLOAD_NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp|pdf|txt|md)$/;
+const UPLOAD_SHOW = { txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8' }; // 글 파일은 늘 글로만 보여 줌(nosniff)
+export const NOTE_MAX = 100000; // 지시·대화 글자 수(대표 n0682 — 사실상 제한 없음, 화면 ORDER_MAX 와 같음)
+/** 올린 글 파일이 바른 UTF-8 이고 NUL 이 없는지(그림·프로그램을 글이라고 속여 올리는 것 막기). */
+export function isPlainText(buf) {
+  if (buf.includes(0)) return false;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); return true; } catch { return false; }
+}
 const UPLOAD_MAX = 8 * 1024 * 1024;
 const uploadDir = (projectDir) => path.join(dataDir(projectDir), 'uploads');
 
@@ -333,11 +340,12 @@ const CANT = {
 /** 지휘판 화면 파일이 있는 곳: SB_COMMAND_DIR(만들 때 시험용) · 아니면 플러그인 안 command/. */
 export function commandDir() { return process.env.SB_COMMAND_DIR || fileURLToPath(new URL('../command/', import.meta.url)); }
 
-/** 요청 몸(JSON · 기본 8KB 까지) → fn(b) 이 돌려준 상태 번호로 답함. */
-function readBody(req, res, fn, max = 8000) {
-  let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > max) req.destroy(); });
+/** 요청 몸(JSON · 기본 32KB 까지 — 바이트로 셈, 한글 한 자는 3바이트) → fn(b) 이 돌려준 상태 번호로 답함. */
+function readBody(req, res, fn, max = 32000) {
+  // 조각을 바이트로 모아 끝에 한 번에 글로 — 한글이 조각 사이에서 잘려 깨지지 않게(대표 n0682 긴 지시에서 드러남)
+  const parts = []; let size = 0; req.on('data', (c) => { size += c.length; if (size > max) req.destroy(); else parts.push(c); });
   req.on('end', () => {
-    let b; try { b = JSON.parse(raw); } catch { res.writeHead(400); return res.end(); }
+    let b; try { b = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { res.writeHead(400); return res.end(); }
     const r = fn(b || {}); // 번호 하나 · 또는 [번호, JSON 몸]
     if (Array.isArray(r)) { res.writeHead(r[0], { 'content-type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify(r[1])); }
     res.writeHead(r); res.end();
@@ -399,7 +407,7 @@ export function devSwitch(on) {
 /** '✏️ 수정 요청'(대표 n0047): 문서를 열었거나 결과 노드를 골랐을 때만 보임 — 무엇에 대한 요청인지(문서 경로 · 그 지시의 결과)를 글 앞에 붙여 그 흐름의 세션에 보냄. 시안은 화면에 이미 있음. */
 const FIX_UI = '<button id="sb-fix" type="button" hidden style="position:fixed;left:10px;bottom:42px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #8a6a3a;background:#3a2b14;color:#ffd9a0;cursor:pointer;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></button>'
   + '<form id="sb-fixf" hidden style="position:fixed;left:10px;bottom:76px;z-index:60;width:320px;padding:12px;border-radius:10px;border:1px solid #3a3f4b;background:#1b1e25;color:#e6e8ee;font:13px system-ui,sans-serif;box-shadow:0 6px 24px #0008">'
-  + '<b id="sb-fixt">수정 요청</b><textarea name="text" rows="4" maxlength="1800" required placeholder="무엇을 어떻게 고쳐 달라고 할까요?" style="display:block;margin-top:8px;width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
+  + '<b id="sb-fixt">수정 요청</b><textarea name="text" rows="4" maxlength="100000" required placeholder="무엇을 어떻게 고쳐 달라고 할까요?" style="display:block;margin-top:8px;width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
   + '<p id="sb-fixm" style="margin:6px 0;color:#b9bfcc;font-size:12px"></p><div style="display:flex;gap:6px;justify-content:flex-end"><button type="button" id="sb-fixx" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">닫기</button><button style="padding:4px 12px;border-radius:6px;border:0;background:#c98a2e;color:#fff">보내기</button></div></form>'
   + '<script>(function(){var b=document.getElementById("sb-fix"),f=document.getElementById("sb-fixf"),t=document.getElementById("sb-fixt"),m=document.getElementById("sb-fixm"),cur=null,lastKey="",steps={};'
   + 'function hv(k){var r=new RegExp("[#&]"+k+"=([^&]*)").exec(location.hash);return r?decodeURIComponent(r[1]):""}'
@@ -417,7 +425,7 @@ const FIX_UI = '<button id="sb-fix" type="button" hidden style="position:fixed;l
 const NEW_SESSION_UI = '<button id="sb-new" type="button" title="이 폴더에 열린 세션이 앱에 새 세션을 열어 줘요" style="position:fixed;left:118px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a5a8a;background:#1b2740;color:#cfe0ff;cursor:pointer">＋ 세션</button>'
   + '<form id="sb-newf" hidden style="position:fixed;left:10px;bottom:44px;z-index:60;width:300px;padding:12px;border-radius:10px;border:1px solid #3a3f4b;background:#1b1e25;color:#e6e8ee;font:13px system-ui,sans-serif;box-shadow:0 6px 24px #0008">'
   + '<b>새 세션 열기</b><label style="display:block;margin:8px 0 2px">작업 이름</label><input name="name" maxlength="40" required placeholder="예: 로그인 화면 고치기" style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">'
-  + '<label style="display:block;margin:8px 0 2px">첫 지시</label><textarea name="text" rows="3" maxlength="2000" required style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
+  + '<label style="display:block;margin:8px 0 2px">첫 지시</label><textarea name="text" rows="3" maxlength="100000" required style="width:100%;box-sizing:border-box;padding:6px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee"></textarea>'
   + '<p id="sb-newm" style="margin:6px 0;color:#b9bfcc;font-size:12px"></p><div style="display:flex;gap:6px;justify-content:flex-end"><button type="button" id="sb-newx" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3f4b;background:#14161b;color:#e6e8ee">닫기</button><button style="padding:4px 12px;border-radius:6px;border:0;background:#4a7bd0;color:#fff">열기</button></div></form>'
   + '<script>(function(){var b=document.getElementById("sb-new"),f=document.getElementById("sb-newf"),m=document.getElementById("sb-newm");'
   + 'b.onclick=function(){f.hidden=!f.hidden;m.textContent="";if(!f.hidden)f.name.focus()};document.getElementById("sb-newx").onclick=function(){f.hidden=true};'
@@ -508,12 +516,13 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: '이 화면에서 보낸 것만 받아요' });
     if (sub === '/api/upload' && req.method === 'POST') { // 첨부(대표 n0019 ④): 그림·PDF 를 이 프로젝트 기록 폴더 안에 — 이름만 돌려줌
       const ext = UPLOAD_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()];
-      if (!ext) return json(res, 415, { error: '그림(png·jpg·gif·webp)이나 PDF 만 올릴 수 있어요' });
+      if (!ext) return json(res, 415, { error: '그림(png·jpg·gif·webp)·PDF·글 파일(txt·md)만 올릴 수 있어요' });
       const parts = []; let size = 0, over = false;
       req.on('data', (c) => { size += c.length; if (size > UPLOAD_MAX) { over = true; req.destroy(); } else parts.push(c); });
       req.on('close', () => { if (over && !res.headersSent) json(res, 413, { error: '8MB 까지만 올릴 수 있어요' }); });
       req.on('end', () => {
         if (over || !size) return json(res, over ? 413 : 400, { error: over ? '8MB 까지만 올릴 수 있어요' : '빈 파일이에요' });
+        if ((ext === 'txt' || ext === 'md') && !isPlainText(Buffer.concat(parts))) return json(res, 415, { error: '글 파일(UTF-8)이 아니에요' });
         const name = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
         fs.mkdirSync(uploadDir(projectDir), { recursive: true }); fs.writeFileSync(path.join(uploadDir(projectDir), name), Buffer.concat(parts));
         json(res, 200, { ok: true, name });
@@ -530,7 +539,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
           patchOv(projectDir, (o) => { if (kw) o.topics[n.flow] = kw; if (label) o.moves[n.flow] = label; }); return [200, { ok: true }];
         }
         const files = (Array.isArray(b.images) ? b.images : []).map(String).filter((n) => UPLOAD_NAME.test(n) && fs.existsSync(path.join(uploadDir(projectDir), n))).slice(0, 10);
-        let text = String(b.text ?? '').trim(); if ((!text && !files.length) || text.length > 2000) return [400, { error: '보낼 말이 없거나 너무 길어요' }];
+        let text = String(b.text ?? '').trim(); if ((!text && !files.length) || text.length > NOTE_MAX) return [400, { error: '보낼 말이 없거나 너무 길어요' }];
         if (files.length) text += `\n\n[지휘판에서 붙인 파일 ${files.length}개 — Read 로 열어 보세요]\n` + files.map((n) => path.join(uploadDir(projectDir), n)).join('\n');
         const { sessions, state } = stateNow();
         const fl = state.flows.find((x) => x.id === b.flow && x.sid) || state.flows.find((x) => x.sid);
@@ -542,21 +551,21 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
           pushInbox(projectDir, { kind: 'say', sid: '', queued: true, text }); return [200, { ok: true, queued: true, info: '아직 연결된 세션이 없어요 — 밀어 뒀어요. 이 폴더의 Claude 세션(앱)에서 아무 말이나 한 번 보내면 연결되고, 그때 전해져요' }];
         }
         pushInbox(projectDir, { kind: 'say', sid: ses.sid, text }); return [200, { ok: true, info: '보냄 · 전달 대기 — Claude 가 받으면 지시로 보여요' }];
-      });
+      }, 1024 * 1024); // 긴 지시(대표 n0682) — 본문 1MB 까지
     }
     const up = /^\/api\/upload\/([^/]+)$/.exec(sub); // 올린 그림 다시 보기(화면의 작은 그림)
     if (up) {
       const n = decodeURIComponent(up[1]); let body;
       if (!UPLOAD_NAME.test(n)) { res.writeHead(404); return res.end(); }
       try { body = fs.readFileSync(path.join(uploadDir(projectDir), n)); } catch { res.writeHead(404); return res.end(); }
-      const type = Object.keys(UPLOAD_TYPES).find((t) => UPLOAD_TYPES[t] === n.split('.').pop());
+      const type = UPLOAD_SHOW[n.split('.').pop()] || Object.keys(UPLOAD_TYPES).find((t) => UPLOAD_TYPES[t] === n.split('.').pop());
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" }); return res.end(body);
     }
     // 답·흐름 끝내기(대표 q212 A ②): 남길 곳이 없으니 그 흐름의 세션 Claude 에게 말로 전함(지휘판에서 보낸 말과 같은 길)
     if (sub === '/api/answer' && req.method === 'POST') {
       return readBody(req, res, (b) => {
         const { sessions, state } = stateNow(); const q = state.questions.find((x) => x.id === b.id);
-        const choice = String(b.choice ?? '').trim().slice(0, 300), memo = String(b.memo ?? '').trim().slice(0, 2000);
+        const choice = String(b.choice ?? '').trim().slice(0, 300), memo = String(b.memo ?? '').trim().slice(0, 5000);
         if (!q) return [404, { error: '그 물음을 찾지 못했어요' }]; if (!choice && !memo) return [400, { error: '고른 것이나 메모가 없어요' }];
         const fl = state.flows.find((x) => x.id === q.flow); const sid = (fl && fl.sid) || liveSid(projectDir) || sessions[0]?.sid; if (!sid) return [400, { error: '아직 연결된 세션이 없어요 — 이 폴더의 Claude 세션(앱)에서 아무 말이나 한 번 보내면 연결돼요' }];
         if (q.status === 'open' && q.ask) { pushInbox(projectDir, { kind: 'answer', sid, ask: q.ask, choice, memo }); return [200, { ok: true }]; } // 지금 옆 칸에서 기다리는 물음 → 그 칸에 바로
@@ -575,14 +584,14 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     }
     if (sub === '/api/session-new' && req.method === 'POST') { // '＋ 세션'(대표 q33): 열린 세션이 앱에 새 세션을 열게 부탁
       return readBody(req, res, (b) => {
-        const name = String(b.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40), text = String(b.text ?? '').trim().slice(0, 2000);
+        const name = String(b.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40), text = String(b.text ?? '').trim().slice(0, NOTE_MAX);
         if (!name || !text) return [400, { error: '작업 이름과 첫 지시를 둘 다 적어 주세요' }];
         const via = liveSids(projectDir)[0];
         if (!via) return [409, { error: '지금 이 폴더에 열린 Claude 세션이 없어요 — 앱에서 이 폴더로 세션을 하나 열면, 그 세션이 새 세션을 열어 줘요' }];
         const it = pushInbox(projectDir, { kind: 'say', sid: via, text: newSessionText(name, text) });
         patchOv(projectDir, (o) => { o.newSessions = [...(o.newSessions || []), { id: it?.id || String(Date.now()), name, text: text.slice(0, 200), via, at: new Date().toISOString() }].slice(-30); });
         return [200, { ok: true, info: `'${name}' 새 세션 카드를 부탁했어요 — 앱에 뜬 '새 세션' 카드를 눌러야 열려요. 열리면 지휘판에 그 이름으로 보여요` }];
-      });
+      }, 1024 * 1024);
     }
     if (sub === '/api/dev' && req.method === 'POST') { // '자세히(개발용)' 켜고 끄기(대표 n0034) — 기본은 꺼짐
       return readBody(req, res, (b) => { patchOv(projectDir, (o) => { o.dev = !!b.on; }); return [200, { ok: true, dev: !!b.on }]; });

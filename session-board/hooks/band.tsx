@@ -147,7 +147,7 @@ export const register: Register = on => {
         // 지휘판 안 대화(대표 q19 A): 사람이 화면에 쓴 말 그대로 · 시안 고르기는 알림 글로
         if (p.kind === 'say' && typeof p.text === 'string') {
           // 지휘판에서 보낸 말도 지시: 횟수 · 자동 분류(대표 n0018) — 플러그인이 넣은 말이라 prompt.submit 훅에서는 빠지므로 여기서
-          const text = p.text.slice(0, 2000)
+          const text = p.text.slice(0, 100000) // 긴 지시도 그대로(대표 n0682)
           await update($, tally, t => ({ ...t, prompts: t.prompts + 1 }))
           if (topicKey(text)) void classify($, text)
           void $.prompt.submit({ text, asUser: true })
@@ -161,11 +161,11 @@ export const register: Register = on => {
             if (!o || !o.late || o.id !== p.ask) continue
             const late: Ask = { id: o.id, title: o.title, checks: o.checks, options: o.options, ...screenAnswer({ id: o.id, title: o.title, checks: o.checks, options: o.options, marks: o.checks.map(() => null), pick: null }, p) }
             await patchMod($, m => { m.open = null; m.asks = [...(m.asks ?? []), { ts: new Date().toISOString(), title: o!.title, checks: o!.checks, marks: late.marks, options: o!.options, pick: late.pick, answer: answerText(late) }].slice(-100) })
-            void $.prompt.submit({ text: `[지휘판에서 아까 물음에 답함] ${o.title}\n${answerText(late)}${p.memo ? `\n메모: ${String(p.memo).slice(0, 2000)}` : ''}`, asUser: true })
+            void $.prompt.submit({ text: `[지휘판에서 아까 물음에 답함] ${o.title}\n${answerText(late)}${p.memo ? `\n메모: ${String(p.memo).slice(0, 5000)}` : ''}`, asUser: true })
             continue
           }
           await $.ui.close({ id: PANE, value: { ...a, ...screenAnswer(a, p) } })
-          if (p.memo) void $.prompt.submit({ text: `[지휘판에서 물음에 단 메모] ${a.title}\n${String(p.memo).slice(0, 2000)}`, asUser: true })
+          if (p.memo) void $.prompt.submit({ text: `[지휘판에서 물음에 단 메모] ${a.title}\n${String(p.memo).slice(0, 5000)}`, asUser: true })
         }
         else if (p.file && p.option) void $.prompt.submit({ text: pickText(p) })
       }
