@@ -26,7 +26,7 @@ test('세션 기록 → 지휘판 흐름: 지시 → 일 칸 → 팀 곁가지 �
   assert.equal(st.project.id, 'app');
   const f = st.flows[0];
   assert.equal(f.ask, '로그인 고쳐 줘'); assert.equal(f.status, 'done', 'Claude 가 답을 마쳤으면 끝 — 중간 실패로 전체 실패 아님(대표 n0031 ③)');
-  assert.deepEqual(f.steps.map((s) => s.role), ['directive', 'lead', 'team', 'ceo'], '기본: 단계 정보가 없으면 한 줄 · 도구 칸 없음(대표 n0034)');
+  assert.deepEqual(f.steps.map((s) => s.role), ['directive', 'team', 'ceo'], '기본: 단계 정보도 만든 문서도 없으면 빈 \'✓ 작업\' 칸 없음(대표 n0048) · 도구 칸 없음(대표 n0034)');
   assert.ok(!JSON.stringify(f.steps).match(/Bash|Edit|mcp__|Explore|npm test/), '기본 화면에 도구 이름·명령·종류 이름 없음');
   const fd = stateOf(buildFlows(L), { project: 'app', dev: true, now: T(9) }).flows[0]; // 자세히(개발용)
   assert.deepEqual(fd.steps.map((s) => s.role), ['directive', 'lead', 'lead', 'team', 'ceo']);
@@ -485,4 +485,31 @@ test('대표 q33: ＋ 세션 — 열린 세션에 부탁 · 새 세션이 나타
     assert.ok(!st.notes.some((n) => /카드를 눌러야/.test(n.text)), '나타나면 안내는 사라짐');
     assert.ok(!st.flows.find((x) => x.ask === '하던 일').flow.startsWith('🪟'), '부탁한 세션은 이름이 안 붙음');
   } finally { srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; }
+});
+
+// 대표 n0048: 결과 글 — 오른쪽 칸은 표 그대로 · 카드는 표 빼고 요약 · 폴더 문서 링크는 파일 이름(오른쪽 칸은 누르면 열리는 D 번호) · 빈 '✓ 작업' 칸 없음
+test('대표 n0048: 결과 글의 표·링크 · 문서 번호 · 빈 작업 칸', async () => {
+  const { plainMd } = await import('../session-board/bin/command-api.mjs');
+  const md = '## 정리\n| 이름 | 값 |\n|---|---:|\n| **가** | `1` |\n| 나 | 2 |\n\n자세한 것은 [보고서](docs/보고서.md) · [누리집](https://example.com) 참고';
+  const card = plainMd(md);
+  assert.ok(!card.includes('|'), '카드는 표 기호 없음'); assert.match(card, /【정리】/); assert.match(card, /자세한 것은 보고서\.md · 누리집 참고/, '카드는 이름만');
+  const panel = plainMd(md, { tables: true, docUid: (h) => (h === 'docs/보고서.md' ? 'D001' : null) });
+  assert.match(panel, /^\| 이름 \| 값 \|\n\|---\|---:\|\n\| 가 \| 1 \|\n\| 나 \| 2 \|$/m, '오른쪽 칸은 표 줄 그대로(굵게·코드 기호만 뺌)');
+  assert.match(panel, /\[보고서\.md\]\(D001\)/, '폴더 문서 → [파일 이름](D 번호)'); assert.match(panel, /\[누리집\]\(https:\/\/example\.com\)/);
+  assert.match(plainMd('[x](docs/없는.md)', { tables: true, docUid: () => null }), /^없는\.md$/, '모르는 문서는 이름만');
+
+  const dir = '/proj', t = (n) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+  const L = [
+    entryOf({ session_id: 'a', hook_event_name: 'UserPromptSubmit', prompt: '보고서 써 줘' }, t(1)),
+    { ...entryOf({ session_id: 'a', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_use_id: 'w', tool_input: { file_path: dir + '/docs/보고서.md' } }, t(2)), doc: 'docs/보고서.md', dkind: 'doc' },
+    { ...entryOf({ session_id: 'a', hook_event_name: 'PostToolUse', tool_name: 'Write', tool_use_id: 'w', tool_input: { file_path: dir + '/docs/보고서.md' } }, t(3)), doc: 'docs/보고서.md', dkind: 'doc' },
+    entryOf({ session_id: 'a', hook_event_name: 'Stop', last_assistant_message: md }, t(4)),
+  ];
+  const st = stateOf(buildFlows(L), { project: 'p', now: t(9) });
+  const f = st.flows[0], made = f.steps.find((x) => x.role === 'lead');
+  assert.match(made.label, /^✓ 만든 문서 · 보고서\.md/, '단계 기록이 없으면 만든 문서 이름');
+  assert.equal(made.docs[0].uid, 'D001', '문서 번호는 숫자 꼴(화면이 링크로 잡음)');
+  const end = f.steps.at(-1); assert.ok(!end.title.includes('|'), '카드 제목에 표 없음');
+  const ans = st.notes.find((n) => n.answer).answer.text;
+  assert.match(ans, /\| 가 \| 1 \|/, '오른쪽 칸 답에는 표'); assert.match(ans, /\[보고서\.md\]\(D001\)/, '그 문서로 열리는 링크');
 });

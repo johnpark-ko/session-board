@@ -8,14 +8,36 @@ const cut = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return 
 const NEW_HEAD = '[지휘판 ＋ 세션]';
 
 /** Claude 답의 마크다운 기호를 읽기 좋은 글로(대표 n0036 — 화면은 글자 그대로 그리므로): **굵게**·`코드`·# 제목·- 목록·[글](주소). */
-export function plainMd(t = '') {
+export function plainMd(t = '', { tables = false, docUid = null } = {}) {
+  // 대표 n0048: 표 — 오른쪽 칸(tables)은 표 줄을 그대로(화면이 표로 그림) · 카드는 표를 빼고 요약만
+  //   링크 — https 는 [이름](주소) 그대로(화면이 이름만 보이는 링크로) · 카드는 이름만
+  //   폴더 안 문서 — 이름만 · 오른쪽 칸은 [파일 이름](D012) 로(누르면 그 문서가 열림)
   let fence = false;
-  return String(t ?? '').split('\n').map((l) => {
-    if (/^\s*```/.test(l)) { fence = !fence; return ''; }
-    if (fence) return '    ' + l;
-    return l.replace(/^\s{0,3}#{1,6}\s+(.*)$/, '【$1】').replace(/^(\s*)[-*+]\s+\[( |x|X)\]\s+/, (_, s, x) => `${s}${x === ' ' ? '☐' : '☑'} `).replace(/^(\s*)[-*+]\s+/, '$1• ')
-      .replace(/\*\*(.+?)\*\*|__(.+?)__/g, '$1$2').replace(/`([^`]+)`/g, '‘$1’').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)').replace(/^\s*(---|\*\*\*)\s*$/, '────────');
-  }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const lines = String(t ?? '').split('\n'), out = [];
+  const isRow = (l) => /^\s*\|.*\|\s*$/.test(l), isSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  for (let k = 0; k < lines.length; k++) {
+    const l = lines[k];
+    if (/^\s*```/.test(l)) { fence = !fence; out.push(''); continue; }
+    if (fence) { out.push('    ' + l); continue; }
+    if (isRow(l) && isSep(lines[k + 1] ?? '')) { // 표 한 덩어리
+      let e = k + 2; while (e < lines.length && isRow(lines[e])) e++;
+      if (tables) out.push('', ...lines.slice(k, e).map((x) => inline(x.trim(), true)), ''); else out.push('');
+      k = e - 1; continue;
+    }
+    out.push(inline(l.replace(/^\s{0,3}#{1,6}\s+(.*)$/, '【$1】').replace(/^(\s*)[-*+]\s+\[( |x|X)\]\s+/, (_, sp, x) => `${sp}${x === ' ' ? '☐' : '☑'} `).replace(/^(\s*)[-*+]\s+/, '$1• ')
+      .replace(/^\s*(---|\*\*\*)\s*$/, '────────'), false));
+  }
+  function inline(l, inTable) {
+    return l.replace(/\*\*(.+?)\*\*|__(.+?)__/g, '$1$2')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, href) => {
+        if (/^https?:/i.test(href)) return tables ? `[${label}](${href})` : label;
+        const file = decodeURIComponent(href.replace(/[?#].*$/, '')).split('/').pop() || label;
+        const uid = docUid?.(href);
+        return tables && uid ? `[${file}](${uid})` : file;
+      })
+      .replace(/`([^`]+)`/g, inTable ? '$1' : '‘$1’');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** 일 단계가 없을 때 한 줄(대표 n0034): 도구 이름 대신 지금 하는 일. */
@@ -68,8 +90,9 @@ export function flowOf(s, f0, i, now, { dev = false, openQ = false } = {}) {
     }
   } else if (f.nodes.some((x) => x.kind !== 'sys')) { // 단계 정보가 없으면(터미널 등) 한 줄만
     const work = f.nodes.filter((x) => x.kind !== 'sys'); const last = work[work.length - 1];
-    const label = live ? PHASE[last.kind] || '⏳ 하는 중' : '✓ 작업';
-    prev = add(mk({ id: sid(), label, team: 'lead', role: 'lead', start: work[0].start, end: live ? null : last.end, fin: live ? null : 'done', status: live ? 'running' : 'done', title: label, summary: '',
+    const made = (f.docs || []).map((d) => d.path.split('/').pop());
+    const label = live ? PHASE[last.kind] || '⏳ 하는 중' : made.length ? `✓ 만든 문서 · ${cut(made.join(', '), 34)}` : '';
+    if (label) prev = add(mk({ id: sid(), label, team: 'lead', role: 'lead', start: work[0].start, end: live ? null : last.end, fin: live ? null : 'done', status: live ? 'running' : 'done', title: label, summary: '',
       log: [{ ts: work[0].start, kind: 'start', team: 'lead', title: label }, ...(live ? [] : [{ ts: last.end, kind: 'done', team: 'lead' }])] }), prev);
   }
   for (const d of f.docs || []) { // 이 흐름이 만든 문서·시안 → 그때 하던 단계(없으면 마지막 단계)에 걸기
@@ -77,7 +100,7 @@ export function flowOf(s, f0, i, now, { dev = false, openQ = false } = {}) {
     const st = work.find((x) => x.start <= d.ts && (!x.end || d.ts <= x.end)) || work[work.length - 1] || steps[0];
     const name = d.path.split('/').pop();
     if (d.kind === 'mock') (st.mocks ||= []).push({ mock: d.path, at: d.ts });
-    else (st.docs ||= []).push({ doc: name, refs: [d.path], at: d.ts, uid: 'D' + id + '-' + name });
+    else (st.docs ||= []).push({ doc: name, refs: [d.path], at: d.ts, uid: '' }); // 고유번호는 stateOf 가 프로젝트 전체에서 D001… 로(화면이 숫자 꼴만 링크로 잡음)
   }
   for (const t of f.team) { // 팀(보조 에이전트) = 곁가지 — 기본은 '팀'만, 자세히는 종류 이름까지
     const lb = dev ? `👥 ${t.type}` : '👥 팀에게 맡김';
@@ -88,10 +111,10 @@ export function flowOf(s, f0, i, now, { dev = false, openQ = false } = {}) {
   }
   const recap = f.wrap?.recap || '';
   const reply = plainMd(f.reply);
-  const result = recap ? `${recap}${reply && reply !== recap ? `\n\n— 답 전체 —\n${reply}` : ''}` : reply; // 요약 먼저 · 펼치면 답 전체(대표 n0036)
+  const result = recap ? `${plainMd(recap)}${reply && reply !== recap ? `\n\n— 답 전체 —\n${reply}` : ''}` : reply; // 요약 먼저 · 펼치면 답 전체(대표 n0036)
   const prog = progress ? ` · ${progress.done}/${progress.all}` : '';
   const endLabel = { done: '✅ 결과', stopped: '■ 멈춤', waiting: '⏸ 내 차례', running: '⏳ 하는 중' }[status] + (live ? prog : '');
-  const endTitle = status === 'done' || (status === 'waiting' && f.done) ? cut(recap || reply || '끝', 160) : status === 'stopped' ? (reply ? cut(reply, 160) : '답 없이 끊겼어요 — 이어서 할지 세션에 말해 주세요') : status === 'waiting' ? cut(f.waiting || '답을 기다려요', 120) : progress?.now ? cut(`지금: ${progress.now}`, 120) : '';
+  const endTitle = status === 'done' || (status === 'waiting' && f.done) ? cut(plainMd(recap) || reply || '끝', 160) : status === 'stopped' ? (reply ? cut(reply, 160) : '답 없이 끊겼어요 — 이어서 할지 세션에 말해 주세요') : status === 'waiting' ? cut(f.waiting || '답을 기다려요', 120) : progress?.now ? cut(`지금: ${progress.now}`, 120) : '';
   add(mk({ id: sid(), label: endLabel, team: 'ceo', role: 'ceo', start: f.done || f.start, end: f.done, fin: f.done ? (status === 'stopped' ? 'stopped' : 'done') : null,
     status: status === 'stopped' ? 'stopped' : status, title: endTitle, summary: result || f.waiting || '',
     log: f.done ? [{ ts: f.done, kind: status === 'stopped' ? 'stopped' : 'done', team: 'ceo', summary: cut(recap || f.reply, 200) }] : [] }), prev);
@@ -150,6 +173,16 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
     if (fl._open?.includes('wrap')) openQ(fl, { id: qid(), kind: 'wrap', title: fl._f.wrap.ask, detail: fl._f.wrap.recap || '', options: fl._f.wrap.acts?.length ? fl._f.wrap.acts : ['네', '아니요'], createdAt: fl._f.wrap.ts });
     if (fl._open?.includes('auq')) fl._f.auq.qs.forEach((q, k) => openQ(fl, { id: qid(), kind: 'auq', title: q.q, detail: '앱 창에서도 같은 질문을 기다려요', options: q.o, createdAt: fl._f.auq.ts }));
   }
+  // 문서 고유번호(대표 n0048): 처음 나온 차례대로 D001… — 결과 글의 폴더 문서 링크가 이 번호로 열림
+  const allDocs = flows.flatMap((fl) => fl.steps.flatMap((st) => st.docs || [])).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const byPath = new Map();
+  for (const d of allDocs) { const key = d.refs[0]; if (!byPath.has(key)) byPath.set(key, 'D' + String(byPath.size + 1).padStart(3, '0')); d.uid = byPath.get(key); }
+  const docUid = (href) => {
+    const h = decodeURIComponent(String(href).replace(/^file:\/\//, '').replace(/[?#].*$/, ''));
+    for (const [p, u] of byPath) if (p === h || p.endsWith('/' + h.replace(/^\.?\//, '')) || h.endsWith('/' + p)) return u;
+    const nm = h.split('/').pop(); const same = [...byPath].filter(([p]) => p.split('/').pop() === nm); return same.length ? same[same.length - 1][1] : null;
+  };
+  const panelMd = (t) => plainMd(t, { tables: true, docUid });
   const notes = [], noteAnswers = {};
   for (const fl of flows.filter((x) => x.queued)) fl.queued.forEach((q, j) => notes.push({ id: 'nq' + String(j + 1).padStart(3, '0'), at: q.at, flow: fl.id, step: 's1', order: true, auto: false, text: `${q.text}\n\n(아직 Claude 에게 안 감 — 세션을 기다리는 중)`, read: true, readAt: q.at }));
   flows.forEach((fl, i) => { // 지시 = 대표 말(대화) · Claude 마지막 답 = 그 말의 답 — 화면은 흐름 번호(id)로 찾음(대표 n0018)
@@ -157,7 +190,7 @@ export function stateOf(sessions, { project = '', name = '', mod = {}, ov = {}, 
     const nid = 'n' + String(flows.length - i).padStart(4, '0');
     const moved = ovMoves[fl.id] && fl.steps.find((x) => x.label === ovMoves[fl.id] || x.id === ovMoves[fl.id]); // 화면에서 옮긴 칸
     const step = moved ? moved.id : fl._f.reply ? fl.steps[fl.steps.length - 1].id : 's1'; // 답이 있으면 '끝 · Claude 답' 칸에, 아직이면 지시 칸에
-    const ans = fl._f.wrap?.recap ? `${fl._f.wrap.recap}\n\n${plainMd(fl._f.reply)}`.trim() : plainMd(fl._f.reply), at = fl._f.done || fl.last; // 요약 먼저 · 그 아래 답 전체(서식 기호는 읽기 좋게)
+    const ans = fl._f.wrap?.recap ? `${panelMd(fl._f.wrap.recap)}\n\n${panelMd(fl._f.reply)}`.trim() : panelMd(fl._f.reply), at = fl._f.done || fl.last; // 요약 먼저 · 그 아래 답 전체(서식 기호는 읽기 좋게)
     notes.push({ id: nid, at: fl.first, flow: fl.id, step, order: true, auto: false, text: fl.ask, read: true, readAt: fl.first, ...(fl._f.reply ? { answer: { text: ans, at } } : {}) });
     if (fl._f.reply) noteAnswers[nid] = { text: ans, at, flow: fl.id, step };
   });
