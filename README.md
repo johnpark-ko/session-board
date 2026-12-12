@@ -7,7 +7,7 @@
 - **Node.js 18 이상** — 없으면 세션을 시작할 때 Claude 가 설치 명령 한 줄을 보여 줘요(윈도우 `winget install OpenJS.NodeJS.LTS` · 맥 `brew install node`). 그 줄의 [Run] 을 누르고 Claude 를 다시 켜면 돼요.
 - 윈도우: Claude Code 가 쓰는 **Git for Windows**(이미 Claude Code 를 쓰고 있으면 깔려 있음).
 
-## 깔기(윈도우·맥 같음 · 비공개 저장소라 GitHub 로그인 필요)
+## 깔기(윈도우·맥 같음 · 로그인 필요 없음)
 Claude 데스크톱 앱 Code 탭(또는 터미널 `claude`)의 입력칸에:
 1. `/plugin marketplace add johnpark-ko/session-board`
 2. `/plugin install session-board@session-board-kit`
