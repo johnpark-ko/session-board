@@ -21,6 +21,7 @@ export function dataDir(projectDir) { return path.join(projectDir, '.claude', 's
 /** 도구 이름 → 칸 종류(같은 종류가 이어지면 한 칸으로 묶음). */
 /** 일하는 사람에게는 안 보여도 되는 속 도구(대표 n0031 ②): 할 일 목록·도구 찾기·앱 안 기록·세션 사이 말 등 — 타임라인 칸을 만들지 않음. */
 export function isInternal(tool = '') {
+  if (/^(update_plan|wrap_up|AskUserQuestion)$/.test(toolTail(tool))) return true; // 이것들은 단계·결과·질문으로 따로 보임
   return /^(ToolSearch|TodoWrite|TodoRead|Task(Create|Update|List|Get|Stop|Output)|EnterPlanMode|ExitPlanMode|Skill|ListMcpResourcesTool|ReadMcpResource(Tool|DirTool)|ReadNotifications|SendMessage|ScheduleWakeup|Monitor|Cron(Create|List|Delete)|ReportFindings|ListAgents|FetchInboxMessage)$/.test(tool)
     || /^mcp__(ccd_[a-z_]+|session-board|plugin_session-board_[^_]+)__/.test(tool);
 }
@@ -75,6 +76,33 @@ export function mask(s) {
     .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}\b/g, '●●●');
 }
 
+/** 도구 끝 이름(앞부분은 환경마다 다름 — mcp__ccd_turn__update_plan → update_plan). */
+export const toolTail = (t = '') => String(t).split('__').pop();
+/** Claude 가 이미 쉬운 말로 적는 것(대표 n0033): 계획 단계(update_plan) · 마무리 요약과 질문(wrap_up) · 사람에게 묻기(AskUserQuestion). 비밀 가리기 그대로. */
+export function stepInfoOf(tool, inp = {}) {
+  const t = toolTail(tool), s = (v, n) => mask(cut(v, n));
+  if (t === 'update_plan') {
+    const plan = {};
+    if (Array.isArray(inp.items)) plan.items = inp.items.slice(0, 12).map((x) => ({ c: s(x?.content, 100), s: ['completed', 'in_progress'].includes(x?.status) ? x.status : 'pending' }));
+    if (inp.advance) plan.advance = true;
+    if (Array.isArray(inp.done)) plan.done = inp.done.filter(Number.isInteger).slice(0, 12);
+    if (Number.isInteger(inp.start)) plan.start = inp.start;
+    return Object.keys(plan).length ? { plan } : {};
+  }
+  if (t === 'wrap_up') {
+    const w = {};
+    if (inp.recap) w.recap = s(inp.recap, 400);
+    if (inp.ask) w.ask = s(inp.ask, 160);
+    let acts = inp.actions; if (typeof acts === 'string') { try { acts = JSON.parse(acts); } catch { acts = []; } }
+    if (Array.isArray(acts)) w.acts = acts.map((a) => s(a?.label || a?.action || '', 40)).filter(Boolean).slice(0, 3);
+    return Object.keys(w).length ? { wrap: w } : {};
+  }
+  if (t === 'AskUserQuestion' && Array.isArray(inp.questions)) {
+    return { qs: inp.questions.slice(0, 4).map((q) => ({ q: s(q?.question, 200), o: (q?.options || []).map((o) => s(o?.label ?? o, 60)).filter(Boolean).slice(0, 6) })) };
+  }
+  return {};
+}
+
 /** 훅 입력(JSON) → 적을 한 줄(없으면 null). 보조 에이전트(팀) 안의 일이면 agent 를 붙임. */
 export function entryOf(h, now = new Date().toISOString()) {
   const e = { ts: now, sid: String(h.session_id || '').slice(0, 12), ev: h.hook_event_name };
@@ -89,14 +117,15 @@ export function entryOf(h, now = new Date().toISOString()) {
       if (h.hook_event_name === 'PreToolUse' && inp.command) x.cmd = mask(cut(String(inp.command).split('\n')[0], 120));
       if (Number.isFinite(h.duration_ms)) x.ms = Math.round(h.duration_ms);
       if (h.hook_event_name === 'PostToolUseFailure') x.err = mask(cut(h.error, 160));
+      if (h.hook_event_name === 'PreToolUse') Object.assign(x, stepInfoOf(h.tool_name, inp)); // 쉬운 말 단계·결과·질문(대표 n0033)
       return x;
     }
     case 'SubagentStart': return { ...e, atype: cut(h.agent_type || '팀', 40) };
     case 'SubagentStop': return { ...e, atype: cut(h.agent_type || '팀', 40) };
     case 'TaskCreated': case 'TaskCompleted': return { ...e, task: String(h.task_id || '').slice(0, 40), subject: mask(cut(h.task_subject, 80)) };
-    case 'PermissionRequest': return { ...e, tool: h.tool_name, label: mask(labelOf(h.tool_name, h.tool_input || {})) };
+    case 'PermissionRequest': return { ...e, tool: h.tool_name, label: mask(labelOf(h.tool_name, h.tool_input || {})), ...(h.tool_input?.description ? { desc: mask(cut(h.tool_input.description, 60)) } : {}) };
     case 'Notification': return { ...e, text: cut(h.message, 160) };
-    case 'Stop': return typeof h.last_assistant_message === 'string' && h.last_assistant_message.trim() ? { ...e, reply: mask(cutKeep(h.last_assistant_message, 600)) } : e;
+    case 'Stop': return typeof h.last_assistant_message === 'string' && h.last_assistant_message.trim() ? { ...e, reply: mask(cutKeep(h.last_assistant_message, 8000)) } : e; // 결과는 펼치면 다 보이게(대표 n0036)
     case 'SessionEnd': return e;
     default: return null;
   }
@@ -108,10 +137,42 @@ const addDoc = (f, L) => { const d = f.docs.find((x) => x.path === L.doc); if (d
 export function docKind(rel) {
   if (!rel || /^\.\.|^[\\/]|^[A-Za-z]:/.test(rel)) return '';
   if (/\.html?$/i.test(rel)) return /(^|[\\/])design[\\/]/i.test(rel) ? 'mock' : 'doc';
-  return /\.(md|markdown|txt)$/i.test(rel) ? 'doc' : '';
+  return /\.(md|markdown|txt|pdf|docx?|pptx?|xlsx?|csv|png|jpe?g|gif|webp|svg)$/i.test(rel) ? 'doc' : ''; // PDF·워드·파워포인트·엑셀·그림도(대표 n0036)
+}
+const SKIP_DIRS = /^(\.|node_modules$|vendor$|__pycache__$|venv$|target$|Pods$|DerivedData$)/;
+/** 명령으로 만든 파일도 '나온 것'으로(대표 n0036): since 뒤에 바뀐 문서·시안 파일(이 폴더 안 · 숨은 폴더·node_modules 빼고 · 깊이 5 · 30개까지). */
+export function scanOutputs(projectDir, since, { maxDepth = 5, maxSeen = 4000, max = 30 } = {}) {
+  const out = [], t0 = Date.parse(since); let seen = 0;
+  if (!isFinite(t0)) return out;
+  const walk = (dir, depth) => {
+    let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const d of list) {
+      if (out.length >= max || ++seen > maxSeen) return;
+      const full = path.join(dir, d.name);
+      if (d.isDirectory()) { if (depth < maxDepth && !SKIP_DIRS.test(d.name)) walk(full, depth + 1); continue; }
+      if (!d.isFile()) continue;
+      const rel = path.relative(projectDir, full).split(path.sep).join('/'); const k = docKind(rel); if (!k) continue;
+      try { if (fs.statSync(full).mtimeMs >= t0) out.push({ rel, kind: k }); } catch {}
+    }
+  };
+  walk(projectDir, 0); return out;
 }
 
 export const MAX_ITEMS = 60; // 칸 하나에 남기는 자세한 줄 수
+
+/** 계획 단계 바꾸기(update_plan: 목록 · 다음으로 · 끝낸 번호 · 시작 번호) · 마무리(wrap_up) · 묻기(AskUserQuestion). */
+function applyStepInfo(f, L) {
+  if (L.plan) {
+    const p = (f.plan ||= { items: [] }); const now = L.ts;
+    const set = (it, st) => { if (!it || it.s === st) return; if (st === 'in_progress' && !it.start) it.start = now; if (st === 'completed') { it.end = now; it.start ||= now; } it.s = st; };
+    if (L.plan.items) { const old = p.items; p.items = L.plan.items.map((x, i) => { const o = old[i] && old[i].c === x.c ? old[i] : { c: x.c, s: 'pending' }; const it = { ...o, c: x.c }; set(it, x.s); return it; }); }
+    if (L.plan.advance) { const i = p.items.findIndex((x) => x.s === 'in_progress'); if (i >= 0) set(p.items[i], 'completed'); const j = p.items.findIndex((x) => x.s === 'pending'); if (j >= 0) set(p.items[j], 'in_progress'); }
+    for (const n of L.plan.done || []) set(p.items[n - 1], 'completed');
+    if (L.plan.start) set(p.items[L.plan.start - 1], 'in_progress');
+  }
+  if (L.wrap) { f.wrap = { ...L.wrap, ts: L.ts }; if (f.plan) for (const it of f.plan.items) if (it.s === 'in_progress') { it.s = 'completed'; it.end = L.ts; } }
+  if (L.qs) f.auq = { qs: L.qs, ts: L.ts, answered: false };
+}
 
 const newFlow = (text, ts) => ({ text, start: ts, nodes: [], done: null, waiting: null, team: [], tasks: [], files: [], docs: [], reply: '' });
 const newNode = (kind, ts) => ({ kind, count: 0, labels: [], errors: [], running: 0, start: ts, end: ts, items: [] });
@@ -126,7 +187,7 @@ export function buildFlows(lines) {
     const s = ses(L.sid, L.ts);
     let f = s.flows[s.flows.length - 1];
     if (L.ev === 'SessionStart') { s.ended = false; continue; }
-    if (L.ev === 'SessionEnd') { s.ended = true; if (f && !f.done) f.done = L.ts; continue; }
+    if (L.ev === 'SessionEnd') { s.ended = true; if (f && !f.done) { f.done = L.ts; f.cut = true; } continue; } // 답 없이 세션이 꺼짐 = 멈춤
     if (L.ev === 'UserPromptSubmit' && L.sys) { // 알림·보고는 새 흐름을 열지 않고 지금 흐름에 한 칸(그 흐름이 다시 일함)
       if (!f) { f = newFlow('(지시 전 일)', L.ts); s.flows.push(f); }
       f.done = null; f.waiting = null;
@@ -135,11 +196,14 @@ export function buildFlows(lines) {
       n.count++; n.end = L.ts; if (!n.labels.includes(L.sys)) n.labels.push(L.sys);
       continue;
     }
-    if (L.ev === 'UserPromptSubmit') { if (f && !f.done) f.done = L.ts; s.flows.push(newFlow(L.text, L.ts)); continue; }
+    if (L.ev === 'UserPromptSubmit') { if (f && !f.done) { f.done = L.ts; f.cut = true; } s.flows.push(newFlow(L.text, L.ts)); continue; } // 답 없이 다음 지시 = 멈춤
     if (!f) { f = newFlow('(지시 전 일)', L.ts); s.flows.push(f); }
-    if (L.ev === 'Stop') { if (L.reply) f.reply = L.reply; f.done = L.ts; f.waiting = null; for (const n of f.nodes) n.running = 0; for (const t of f.team) if (!t.end) t.end = L.ts; continue; }
+    if (L.ev === 'Output') { if (L.doc) addDoc(f, L); continue; } // 명령으로 만든 파일(대표 n0036)
+    if (L.ev === 'PreToolUse' && !L.agent) applyStepInfo(f, L);
+    if (L.ev !== 'PreToolUse' && toolTail(L.tool) === 'AskUserQuestion' && f.auq) f.auq.answered = true; // 앱 창에서 답함
+    if (L.ev === 'Stop') { if (L.reply) f.reply = L.reply; f.done = L.ts; f.cut = false; f.waiting = null; for (const n of f.nodes) n.running = 0; for (const t of f.team) if (!t.end) t.end = L.ts; continue; }
     if (L.ev === 'Notification') { f.waiting = L.text; continue; }
-    if (L.ev === 'PermissionRequest') { f.waiting = `허락 기다림 — ${L.label || L.tool}`; f.perm = true; f.permAt = L.ts; f.permTool = L.tool || ''; continue; }
+    if (L.ev === 'PermissionRequest') { f.waiting = `허락 기다림 — ${L.label || L.tool}`; f.perm = true; f.permAt = L.ts; f.permTool = L.tool || ''; f.permDesc = L.desc || ''; continue; }
     if (L.ev === 'SubagentStart') { f.team.push({ agent: L.agent || '', type: L.atype, start: L.ts, end: null, count: 0, errors: 0, labels: [] }); continue; }
     if (L.ev === 'SubagentStop') { const t = [...f.team].reverse().find((x) => !x.end && (!L.agent || x.agent === L.agent)); if (t) t.end = L.ts; continue; }
     if (L.ev === 'TaskCreated') { if (!f.tasks.some((t) => t.id === L.task)) f.tasks.push({ id: L.task, subject: L.subject, done: false }); continue; }
@@ -213,6 +277,13 @@ export function record(projectDir, hookInput, now) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'events.jsonl');
   fs.appendFileSync(file, JSON.stringify(e) + '\n');
+  if (e.ev === 'Stop') { // 이 지시 동안 명령 등으로 만든 문서·시안도 '나온 것'에
+    try {
+      const lines = readLines(file); const start = [...lines].reverse().find((x) => x.sid === e.sid && x.ev === 'UserPromptSubmit' && !x.sys)?.ts;
+      const known = new Set(lines.filter((x) => x.doc).map((x) => x.doc));
+      for (const o of start ? scanOutputs(projectDir, start) : []) if (!known.has(o.rel)) fs.appendFileSync(file, JSON.stringify({ ts: e.ts, sid: e.sid, ev: 'Output', doc: o.rel, dkind: o.kind }) + '\n');
+    } catch {}
+  }
   try { const t = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean); if (t.length > KEEP_LINES * 1.25) fs.writeFileSync(file, t.slice(-KEEP_LINES).join('\n') + '\n'); } catch {}
   return e;
 }
@@ -221,6 +292,18 @@ export function record(projectDir, hookInput, now) {
 //   상황판 서버만 하는 [앱 업데이트] 숨김 · 761~1100px(앱 안 브라우저 등)에서 오른쪽 칸이 가운데를 덮던 것(대표 n0019 ⑤) — 양쪽 칸을 좁힘
 const FIT_CSS = 'iframe{background:#14161b!important}header .au{display:none!important}header .logo{white-space:nowrap}'
   + '@media (min-width:761px) and (max-width:1100px){.app{--lw:190px!important;--pw:min(320px,36vw)!important}header .at{display:none!important}header .proj{max-width:210px;overflow:hidden}}';
+const BIN_TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+const OFFICE = /^(docx?|pptx?|xlsx?)$/;
+const KIND_NAME = { doc: '워드 문서', docx: '워드 문서', ppt: '파워포인트', pptx: '파워포인트', xls: '엑셀', xlsx: '엑셀' };
+/** 브라우저가 못 여는 파일 → 어두운 카드 한 장(이름·크기·내려받기). */
+export function fileCard(rel, size) {
+  const name = path.basename(rel), esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const kb = size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))}KB` : `${(size / 1024 / 1024).toFixed(1)}MB`;
+  return `<!doctype html><meta charset="utf-8"><style>${'html{color-scheme:dark;background:#14161b;color:#e6e8ee;font:15px/1.6 system-ui,sans-serif}body{margin:32px}a{color:#7fb4ff}.c{border:1px solid #2c303a;border-radius:10px;padding:18px 20px;max-width:520px;background:#1d2028}'}</style>`
+    + `<div class="c"><b>${esc(name)}</b><br>${KIND_NAME[name.split('.').pop().toLowerCase()] || '파일'} · ${kb}<br><br>지휘판 안에서는 열 수 없어요 — 내려받아 그 프로그램으로 열어 주세요.<br><br><a href="?dl=1" download="${esc(name)}">⬇ 내려받기</a><br><small style="color:#b9bfcc">${esc(rel)}</small></div>`;
+}
 const DOC_CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
 const UPLOAD_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 const UPLOAD_NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp|pdf)$/;
@@ -306,6 +389,21 @@ export function headCss(name) { const n = String(name).replace(/["\\<>\n\r]/g, '
 
 export function readInbox(projectDir) { try { const l = JSON.parse(fs.readFileSync(path.join(dataDir(projectDir), 'inbox.json'), 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } }
 /** 화면 → 세션 우편함(inbox.json): 이 도우미만 씀 · 모드가 읽고 자기 세션 것만 전함. 최근 50개만. */
+/** 플러그인(모드)이 켜질 때·3초마다 적는 세션 번호(mod.live — 대표 n0038): 90초 안에 적혔으면 살아 있음. */
+/** 화면 왼쪽 아래 작은 스위치 '자세히(개발용)'(대표 n0034): 켜면 도구 칸·도구 이름·명령·오류 원문까지 · 기본은 꺼짐. 바꾸면 화면을 다시 읽음. */
+export function devSwitch(on) {
+  return `<button id="sb-dev" type="button" aria-pressed="${on}" title="켜면 도구 이름·명령·오류 원문까지 보여요(개발용)" style="position:fixed;left:10px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4b;background:${on ? '#2b3a55' : '#1b1e25'};color:${on ? '#cfe0ff' : '#9aa3b2'};cursor:pointer;opacity:.85">🛠 자세히 ${on ? '켜짐' : '꺼짐'}</button>`
+    + `<script>document.getElementById('sb-dev').onclick=function(){fetch('api/dev',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({on:${!on}})}).then(function(){location.reload()})}</script>`;
+}
+
+/** 세션 시작 안내에 넣는 약속(대표 n0036): 새 HTML 문서·시안은 어두운 바탕 · 지휘판이 단계·결과를 읽는 곳. */
+export const START_RULES = '[세션 지휘판 약속] ① HTML 문서나 시안을 새로 만들 때는 어두운 바탕(예: #14161b)에 밝은 글자(예: #e6e8ee)로 — 본문·표·코드·링크 모두 배경과 명암비 4.5:1 이상. 사용자가 밝은 바탕을 따로 말하면 그 말을 따름. '
+  + '② 여러 단계 일은 할 일 계획 도구(update_plan 등)에 쉬운 말로 단계를 적고, 끝에 결과를 한두 줄로 요약 — 지휘판이 그것을 단계·결과로 보여 줌.';
+
+export function liveSid(projectDir, now = Date.now()) {
+  const l = readMod(projectDir).live; return l && l.sid && now - Date.parse(l.at) < 90e3 ? String(l.sid).slice(0, 12) : '';
+}
+
 export function pushInbox(projectDir, item) {
   const file = path.join(dataDir(projectDir), 'inbox.json');
   let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
@@ -334,7 +432,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
   // 지휘판 화면 그대로(대표 n0015 · q21 B): /command/ 아래에 지휘판 화면 파일 · 화면이 묻는 자료는 command-api.mjs 가 같은 모양으로
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const name = path.basename(projectDir);
-  const stateNow = () => { const { sessions } = page(projectDir); return { sessions, state: boardStateOf(sessions, { project: name, name: `세션 지휘판 · ${name}`, mod: readMod(projectDir), ov: readOv(projectDir), inbox: readInbox(projectDir) }) }; };
+  const stateNow = () => { const { sessions } = page(projectDir); const ov = readOv(projectDir); return { sessions, state: boardStateOf(sessions, { project: name, name: `세션 지휘판 · ${name}`, mod: readMod(projectDir), ov, dev: !!ov.dev, inbox: readInbox(projectDir) }) }; };
   const uiFile = path.join(dataDir(projectDir), 'ui-view.json');
   const optionsOfFile = (rel) => { try { return optionsOf(fs.readFileSync(path.join(projectDir, rel), 'utf8').slice(0, 20000)); } catch { return []; } };
   function command(req, res, u) {
@@ -350,7 +448,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       }
       return json(res, 200, { project: name, mockups: list });
     }
-    if (sub === '/api/permissions' && req.method === 'GET') return json(res, 200, permsOf(page(projectDir).sessions, { project: name, cwd: projectDir }));
+    if (sub === '/api/permissions' && req.method === 'GET') return json(res, 200, permsOf(page(projectDir).sessions, { project: name, cwd: projectDir, dev: !!readOv(projectDir).dev }));
     if (sub === '/api/host' && req.method === 'GET') return json(res, 200, hostNow(projectDir));
     if (sub === '/api/servers' && req.method === 'GET') { // 모니터링: 이 컴퓨터의 세션 지휘판 도우미 하나(바깥 서버 없음)
       return json(res, 200, { ...emptyOf('servers', name), now: new Date().toISOString(), on: true, list: [{ id: 'sb-helper', scope: 'mac', name: '세션 지휘판 도우미', host: `127.0.0.1:${srv.address().port}`, status: 'ok', ms: 0, trail: ['ok'] }] });
@@ -396,9 +494,13 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
         const { sessions, state } = stateNow();
         const fl = state.flows.find((x) => x.id === b.flow && x.sid) || state.flows.find((x) => x.sid);
         const ses = sessions.find((x) => x.sid === (fl ? fl.sid : sessions[0]?.sid));
-        // 받을 세션이 없거나 끝났으면(대표 n0031 ⑤): 버리지 않고 밀어 둠 — 다음에 이 폴더에서 Claude 세션이 열리면 그 세션이 받음 · 화면에 '밀린 말'로 보임
-        if (!ses || ses.ended) { pushInbox(projectDir, { kind: 'say', sid: '', queued: true, text }); return [200, { ok: true, queued: true, info: '지금 이 폴더에 열린 Claude 세션이 없어 밀어 뒀어요 — 세션을 열면 전해져요' }]; }
-        pushInbox(projectDir, { kind: 'say', sid: ses.sid, text }); return [200, { ok: true }];
+        if (!ses || ses.ended) {
+          // 지시 기록이 없어도 플러그인이 켜질 때 적어 둔 세션(대표 n0038)이 살아 있으면 그 세션에
+          const live = liveSid(projectDir); if (live) { pushInbox(projectDir, { kind: 'say', sid: live, text }); return [200, { ok: true, info: '보냄 · 전달 대기 — Claude 가 받으면 지시로 보여요' }]; }
+          // 받을 세션이 없으면(대표 n0031 ⑤): 버리지 않고 밀어 둠 — 다음에 이 폴더에서 Claude 세션이 열리면 그 세션이 받음 · 화면에 '밀린 말'로 보임
+          pushInbox(projectDir, { kind: 'say', sid: '', queued: true, text }); return [200, { ok: true, queued: true, info: '아직 연결된 세션이 없어요 — 밀어 뒀어요. 이 폴더의 Claude 세션(앱)에서 아무 말이나 한 번 보내면 연결되고, 그때 전해져요' }];
+        }
+        pushInbox(projectDir, { kind: 'say', sid: ses.sid, text }); return [200, { ok: true, info: '보냄 · 전달 대기 — Claude 가 받으면 지시로 보여요' }];
       });
     }
     const up = /^\/api\/upload\/([^/]+)$/.exec(sub); // 올린 그림 다시 보기(화면의 작은 그림)
@@ -415,7 +517,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
         const { sessions, state } = stateNow(); const q = state.questions.find((x) => x.id === b.id);
         const choice = String(b.choice ?? '').trim().slice(0, 300), memo = String(b.memo ?? '').trim().slice(0, 2000);
         if (!q) return [404, { error: '그 물음을 찾지 못했어요' }]; if (!choice && !memo) return [400, { error: '고른 것이나 메모가 없어요' }];
-        const fl = state.flows.find((x) => x.id === q.flow); const sid = fl ? fl.sid : sessions[0]?.sid; if (!sid) return [400, { error: '받을 세션이 없어요' }];
+        const fl = state.flows.find((x) => x.id === q.flow); const sid = (fl && fl.sid) || liveSid(projectDir) || sessions[0]?.sid; if (!sid) return [400, { error: '아직 연결된 세션이 없어요 — 이 폴더의 Claude 세션(앱)에서 아무 말이나 한 번 보내면 연결돼요' }];
         if (q.status === 'open' && q.ask) { pushInbox(projectDir, { kind: 'answer', sid, ask: q.ask, choice, memo }); return [200, { ok: true }]; } // 지금 옆 칸에서 기다리는 물음 → 그 칸에 바로
         pushInbox(projectDir, { kind: 'say', sid, text: `[지휘판에서 물음에 답함] ${q.title}\n고른 것: ${choice || '(없음)'}${memo ? `\n메모: ${memo}` : ''}` }); return [200, { ok: true }];
       });
@@ -430,19 +532,34 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (sub === '/api/ui-view' && req.method === 'POST') { // 보기 설정(펼침·탭)을 이 도우미에도 — 다른 브라우저에서 열어도 같게(대표 q29 A)
       return readBody(req, res, (b) => { if (!b.at) return [400, { error: '모양이 달라요' }]; fs.mkdirSync(dataDir(projectDir), { recursive: true }); fs.writeFileSync(uiFile, JSON.stringify(b)); return [200, { ok: true }]; }, 64000);
     }
+    if (sub === '/api/dev' && req.method === 'POST') { // '자세히(개발용)' 켜고 끄기(대표 n0034) — 기본은 꺼짐
+      return readBody(req, res, (b) => { patchOv(projectDir, (o) => { o.dev = !!b.on; }); return [200, { ok: true, dev: !!b.on }]; });
+    }
     if (sub.startsWith('/api/') && req.method === 'POST') { const k = sub.slice(5); return json(res, 501, { error: CANT[k] || '이 화면에선 할 수 없는 일이에요' }); }
     if (sub.startsWith('/api/')) return json(res, 200, emptyOf(sub.slice(5), name));
     const mm = /^\/(mockup|doc)\/[^/]+\/(.+)$/.exec(sub); // 시안·문서: 기록된 이 폴더 안 것만
     if (mm) {
       const { sessions } = page(projectDir); const ok = allowedDocs(sessions);
       let rel = decodeURIComponent(mm[2]); if (!ok.has(rel) && rel.startsWith('docs/reports/') && ok.has(rel.slice(13))) rel = rel.slice(13); // 지휘판이 docs/ 밖 문서에 붙이는 앞붙이
+      if (!ok.has(rel)) { const b = rel.replace(/^docs\/reports\//, ''); if (!b.includes('/')) { const hit = [...ok.keys()].reverse().find((k) => k.split('/').pop() === b); if (hit) rel = hit; } } // docs/ 밖(out/ 등) 문서는 화면이 이름만 보냄 — 기록된 것 중 같은 이름
       if (!ok.has(rel) || path.relative(projectDir, path.resolve(projectDir, rel)).startsWith('..')) { res.writeHead(404); return res.end(); }
       let body; try { body = fs.readFileSync(path.join(projectDir, rel)); } catch { res.writeHead(404); return res.end(); }
       // 문서·시안 안 프로그램은 샌드박스(남의 출처)로만 — 이 화면인 척 말을 보내지 못함(대표 n0019 ③ · 0.5.0 /doc 과 같은 머리)
       // 어두운 화면으로(대표 n0031 ④): .md 는 읽기 좋은 한 장으로 · .html 은 어두운 바탕을 기본값으로만
-      const md = /\.(md|markdown)$/i.test(rel), html = /\.html?$/i.test(rel);
-      if (md) body = Buffer.from(mdPage(body.toString('utf8'), path.basename(rel))); else if (html) body = Buffer.from(darkHtml(body.toString('utf8')));
-      res.writeHead(200, { 'content-type': md || html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': DOC_CSP });
+      const md = /\.(md|markdown)$/i.test(rel), html = /\.html?$/i.test(rel), ext = rel.split('.').pop().toLowerCase();
+      const head = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+      // 그림·PDF 는 원본 그대로(대표 n0036 — 색을 억지로 바꾸지 않음) · 워드·파워포인트·엑셀은 브라우저가 못 여니 내려받기 카드
+      if (BIN_TYPES[ext]) {
+        if (u.searchParams.get('dl') === '1' || OFFICE.test(ext)) {
+          if (u.searchParams.get('dl') !== '1') { res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "sandbox allow-downloads; default-src 'none'; style-src 'unsafe-inline'" }); return res.end(fileCard(rel, body.length)); }
+          res.writeHead(200, { ...head, 'content-type': BIN_TYPES[ext], 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(rel))}`, 'content-security-policy': "sandbox; default-src 'none'" }); return res.end(body);
+        }
+        res.writeHead(200, { ...head, 'content-type': BIN_TYPES[ext], 'content-security-policy': ext === 'pdf' ? "default-src 'none'; frame-ancestors 'self'" : "sandbox; default-src 'none'; style-src 'unsafe-inline'" }); return res.end(body);
+      }
+      if (md) body = Buffer.from(mdPage(body.toString('utf8'), path.basename(rel)));
+      else if (html) body = Buffer.from(darkHtml(body.toString('utf8')));
+      else body = Buffer.from(mdPage('```\n' + body.toString('utf8').replace(/```/g, '``\u200b`') + '\n```', path.basename(rel))); // .txt·.csv: 어두운 바탕에 글자 그대로
+      res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': DOC_CSP });
       return res.end(body);
     }
     // 화면 파일(지휘판 dist) — 그 폴더 밖으로 못 나감
@@ -451,7 +568,7 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
     if (!dir || path.relative(dir, full).startsWith('..')) { res.writeHead(404); return res.end(); }
     let body; try { body = fs.readFileSync(full); } catch { res.writeHead(404); return res.end('지휘판 화면 파일이 없어요'); }
     const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' }[path.extname(full).toLowerCase()] || 'application/octet-stream';
-    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('</head>', `<style id="sb-fit">${FIT_CSS}${headCss(`세션 지휘판 · ${name}`)}</style></head>`));
+    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('</head>', `<style id="sb-fit">${FIT_CSS}${headCss(`세션 지휘판 · ${name}`)}</style></head>`).replace('</body>', `${devSwitch(!!readOv(projectDir).dev)}</body>`));
     else if (/\.js$/.test(rel)) body = Buffer.from(body.toString('utf8').replaceAll('맥 mini', '이 컴퓨터')); // 모니터링은 이 컴퓨터(맥·윈도우) 것
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); return res.end(body);
   }
@@ -503,6 +620,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (cmd === 'record') { const h = readStdin(); record(h.cwd && !process.env.CLAUDE_PROJECT_DIR ? h.cwd : projectDir, h); }
   else if (cmd === 'start') {
     const h = readStdin(); record(projectDir, { ...h, hook_event_name: 'SessionStart' });
+    console.log(START_RULES);
     console.log(`[세션 지휘판] 켜져 있어요 — 이 세션의 일(지시·도구·팀·오류)이 지휘판 흐름으로 적혀요. 사용자가 '지휘판 열기'·'세션 지휘판'을 말하면 /session-board:open 처럼 \`node "\${CLAUDE_PLUGIN_ROOT}/bin/sb.mjs" open\` 으로 나온 주소를 내장 브라우저(인앱 브라우저)로 여세요.`);
   } else if (cmd === 'open' || cmd === 'browser') { // browser = 입력칸 위 [지휘판 보기](대표 q17 A): Claude 를 안 거치고 기본 브라우저(크롬 등)로 바로
     const url = await ensureServer(projectDir);

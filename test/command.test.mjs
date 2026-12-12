@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { entryOf, buildFlows, record, serve } from '../session-board/bin/sb.mjs';
+import { entryOf, buildFlows, record, serve, docKind, page } from '../session-board/bin/sb.mjs';
 import { stateOf, projectsOf, emptyOf } from '../session-board/bin/command-api.mjs';
 
 const T = (i) => `2026-12-12T03:00:${String(i).padStart(2, '0')}.000Z`;
@@ -26,10 +26,13 @@ test('세션 기록 → 지휘판 흐름: 지시 → 일 칸 → 팀 곁가지 �
   assert.equal(st.project.id, 'app');
   const f = st.flows[0];
   assert.equal(f.ask, '로그인 고쳐 줘'); assert.equal(f.status, 'done', 'Claude 가 답을 마쳤으면 끝 — 중간 실패로 전체 실패 아님(대표 n0031 ③)');
-  assert.deepEqual(f.steps.map((s) => s.role), ['directive', 'lead', 'lead', 'team', 'ceo']);
-  assert.equal(f.steps[2].status, 'failed'); assert.equal(f.steps[2].toolFails, 1);
+  assert.deepEqual(f.steps.map((s) => s.role), ['directive', 'lead', 'team', 'ceo'], '기본: 단계 정보가 없으면 한 줄 · 도구 칸 없음(대표 n0034)');
+  assert.ok(!JSON.stringify(f.steps).match(/Bash|Edit|mcp__|Explore|npm test/), '기본 화면에 도구 이름·명령·종류 이름 없음');
+  const fd = stateOf(buildFlows(L), { project: 'app', dev: true, now: T(9) }).flows[0]; // 자세히(개발용)
+  assert.deepEqual(fd.steps.map((s) => s.role), ['directive', 'lead', 'lead', 'team', 'ceo']);
+  assert.equal(fd.steps[2].status, 'failed'); assert.equal(fd.steps[2].toolFails, 1);
   assert.equal(f.steps.at(-1).title, '고쳤어요');
-  assert.ok(f.edges.some((e) => e.from === 's1' && e.to === f.steps[3].id), '팀은 지시에서 갈라짐');
+  assert.ok(f.edges.some((e) => e.from === 's1' && e.to === f.steps.find((x) => x.role === 'team').id), '팀은 지시에서 갈라짐');
   assert.equal(st.questions[0].title, '확인'); assert.equal(st.answers[st.questions[0].id].choice, 'A: 예');
   assert.equal(st.notes[0].text, '로그인 고쳐 줘'); assert.equal(st.notes[0].answer.text, '고쳤어요');
   // 화면은 흐름 번호로 찾음(대표 n0018): 말·답·물음 모두 f.id · 답 있는 말은 '끝 · Claude 답' 칸에
@@ -179,7 +182,7 @@ test('0.7.0: 열린 물음 · 다시 분류·옮기기 · 허락 기다림 · �
     assert.match(f1.flow, /^\[로그인\] /); assert.equal(st.notes.find((x) => x.flow === f1.id).step, 's1', '옮긴 칸에');
     // 허락 기다림(보기만 · 입력은 가린 한 줄)
     const pm = await (await fetch(base + '/command/api/permissions')).json();
-    assert.equal(pm.pending.length, 1); assert.equal(pm.pending[0].tool_name, 'Bash');
+    assert.equal(pm.pending.length, 1); assert.equal(pm.pending[0].tool_name, '명령 실행', '기본: 도구 이름 대신 쉬운 말(대표 n0034)');
     assert.equal((await (await fetch(base + '/command/api/projects')).json()).projects[0].perm, 1);
     // 보기 설정: 도우미에 남아 다른 브라우저에서도
     assert.equal((await post('ui-view', { at: T(5), view: 'flow', tab: { a: 1 } })).status, 200);
@@ -223,7 +226,7 @@ test('모니터링 메모리: 맥은 파일 캐시를 빼고 셈', async () => {
   const other = memPctOf('linux'); assert.ok(other >= 0 && other <= 100);
 });
 
-test('대표 n0031 ②③: 속 도구는 칸이 없고 · 실패 뒤 다시 해서 되면 끝 · 끝나기 전 마지막이 실패면 막힘', () => {
+test('대표 n0031 ②③ · n0035: 속 도구는 칸이 없고 · 실패 뒤 다시 해서 되면 끝 · 답 없이 끊기면 멈춤', () => {
   const L = [
     entryOf(h('UserPromptSubmit', { prompt: '시험 고쳐 줘' }), T(1)),
     entryOf(h('PreToolUse', { tool_name: 'ToolSearch', tool_use_id: 't', tool_input: { query: 'x' } }), T(2)),
@@ -236,11 +239,16 @@ test('대표 n0031 ②③: 속 도구는 칸이 없고 · 실패 뒤 다시 해�
     entryOf(h('PostToolUse', { tool_name: 'Bash', tool_use_id: 'b2', tool_input: { description: '시험 다시' } }), T(6)),
   ];
   let f = stateOf(buildFlows(L), { project: 'app', now: T(7) }).flows[0];
-  assert.deepEqual(f.steps.map((s) => s.label), ['지시', '⚙️ 명령 실행 2', '⏳ 하는 중'], '도구 찾기·계획 같은 속 도구는 안 보임');
-  assert.equal(f.steps[1].status, 'done', '다시 해서 됨'); assert.equal(f.steps[1].toolFails, 1, '실패 수는 남음'); assert.equal(f.status, 'running');
+  assert.deepEqual(f.steps.map((s) => s.label), ['지시', '🔍 확인하는 중', '⏳ 하는 중'], '단계 정보가 없으면 지금 하는 일 한 줄');
+  assert.equal(f.status, 'running');
+  const fd = stateOf(buildFlows(L), { project: 'app', dev: true, now: T(7) }).flows[0];
+  assert.deepEqual(fd.steps.map((s) => s.label), ['지시', '⚙️ 명령 실행 2', '⏳ 하는 중'], '자세히: 도구 찾기·계획 같은 속 도구는 여전히 안 보임');
+  assert.equal(fd.steps[1].status, 'done', '다시 해서 됨'); assert.equal(fd.steps[1].toolFails, 1, '실패 수는 자세히에 남음');
   L.push(entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b3', tool_input: { description: '배포' } }), T(8)), entryOf(h('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'b3', tool_input: { description: '배포' }, error: 'x' }), T(9)));
   f = stateOf(buildFlows(L), { project: 'app', now: T(10) }).flows[0];
-  assert.equal(f.status, 'failed', '끝나기 전 마지막이 실패면 막힘');
+  assert.equal(f.status, 'running', '실패는 자세히에만 — 상태는 진행 중 · 내 차례 · 끝 · 멈춤 넷(대표 n0035)');
+  L.push(entryOf(h('UserPromptSubmit', { prompt: '다른 일' }), T(11)));
+  assert.equal(stateOf(buildFlows(L), { project: 'app', now: T(12) }).flows.find((x) => x.ask === '시험 고쳐 줘').status, 'stopped', '답 없이 다음 지시 = 멈춤');
 });
 
 test('대표 n0031 ④: 문서는 어두운 화면 · .md 는 읽기 좋게 · 문서 안 HTML 은 글자로', async () => {
@@ -273,7 +281,7 @@ test('대표 n0031 ⑤: 받을 세션이 없으면 밀어 두고 맨 위 \'밀�
   try {
     let st = await (await fetch(base + '/command/api/state')).json();
     const r = await note({ flow: st.flows[0].id, text: '이어서 해 줘' });
-    assert.equal(r.status, 200, '세션이 끝났어도 거절하지 않음'); const j = await r.json(); assert.equal(j.queued, true); assert.match(j.info, /세션을 열면/);
+    assert.equal(r.status, 200, '세션이 끝났어도 거절하지 않음'); const j = await r.json(); assert.equal(j.queued, true); assert.match(j.info, /아직 연결된 세션이 없어요.*아무 말이나 한 번 보내면 연결/, '다음에 할 일을 알려 줌(대표 n0038)');
     const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
     assert.equal(box[0].sid, ''); assert.equal(box[0].queued, true);
     st = await (await fetch(base + '/command/api/state')).json();
@@ -284,4 +292,117 @@ test('대표 n0031 ⑤: 받을 세션이 없으면 밀어 두고 맨 위 \'밀�
     st = await (await fetch(base + '/command/api/state')).json();
     assert.ok(!st.flows.some((f) => /밀린 말/.test(f.flow)), '전해지면 사라짐');
   } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('대표 n0033·n0034: 계획 단계(update_plan)가 타임라인 · 진행률 · 마무리 요약 먼저 · 답 전체는 펼치면', () => {
+  const plan = (inp, t) => [entryOf(h('PreToolUse', { tool_name: 'mcp__ccd_turn__update_plan', tool_use_id: 'p' + t, tool_input: inp }), T(t)), entryOf(h('PostToolUse', { tool_name: 'mcp__ccd_turn__update_plan', tool_use_id: 'p' + t, tool_input: inp }), T(t))];
+  const L = [
+    entryOf(h('UserPromptSubmit', { prompt: '플러그인 먼저 업데이트해줘' }), T(1)),
+    ...plan({ items: [{ content: '새 버전 확인', status: 'in_progress' }, { content: '플러그인 업데이트', status: 'pending' }, { content: '결과 확인', status: 'pending' }], scope: 'first_task' }, 2),
+    entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'claude plugin list' } }), T(3)),
+    ...plan({ advance: true }, 4),
+  ];
+  let f = stateOf(buildFlows(L), { project: 'app', now: T(5) }).flows[0];
+  assert.deepEqual(f.steps.map((s) => s.label), ['지시', '✓ 새 버전 확인', '● 플러그인 업데이트', '○ 결과 확인', '⏳ 하는 중 · 1/3']);
+  assert.deepEqual(f.progress, { done: 1, all: 3, now: '플러그인 업데이트' }); assert.match(f.steps.at(-1).title, /지금: 플러그인 업데이트/);
+  assert.ok(!JSON.stringify(f.steps).match(/mcp__|Bash|claude plugin/), '도구 이름·명령 없음');
+  const long = '다 했어요. **0.7.0** 으로 올렸어요.\n- 앱을 다시 켜야 해요\n' + '긴 설명 '.repeat(300);
+  L.push(entryOf(h('PreToolUse', { tool_name: 'mcp__ccd_turn__wrap_up', tool_use_id: 'w', tool_input: { recap: '0.7.0으로 업데이트했어요. 앱을 다시 시작해야 적용돼요.' } }), T(6)), entryOf(h('Stop', { last_assistant_message: long }), T(7)));
+  f = stateOf(buildFlows(L), { project: 'app', now: T(8) }).flows[0];
+  assert.equal(f.status, 'done'); assert.equal(f.steps.at(-1).label, '✅ 결과');
+  assert.equal(f.steps.at(-1).title, '0.7.0으로 업데이트했어요. 앱을 다시 시작해야 적용돼요.', '요약 먼저');
+  const sum = f.steps.at(-1).summary;
+  assert.ok(sum.length > 1500 && sum.includes('긴 설명 긴 설명'), '펼치면 답 전체(600자에서 안 자름)');
+  assert.ok(sum.includes('0.7.0 으로 올렸어요') && sum.includes('• 앱을 다시 켜야 해요') && !sum.includes('**'), '서식 기호는 읽기 좋게');
+  assert.ok(f.steps.slice(1, 3).every((s) => s.status === 'done'), '하던 단계는 마무리 때 ✓'); assert.equal(f.steps[3].status, 'pending', '손대지 않은 단계는 ○ 그대로');
+});
+
+test('대표 n0032·n0036: 남은 질문은 맨 위 내 차례에 — 마무리 질문 · 앱 창 묻기 · 맞음/다름 물음도 고를 수 있게', () => {
+  const L = [
+    entryOf(h('UserPromptSubmit', { prompt: '올릴까?' }), T(1)),
+    entryOf(h('PreToolUse', { tool_name: 'mcp__ccd_turn__wrap_up', tool_use_id: 'w', tool_input: { recap: '다 고쳤어요', ask: '명령줄 도구를 먼저 올릴까요?', actions: [{ label: '올리고 진행' }, { label: '직접 할게' }] } }), T(2)),
+    entryOf(h('Stop', { last_assistant_message: '다 고쳤어요' }), T(3)),
+  ];
+  let st = stateOf(buildFlows(L), { project: 'app', now: T(4) });
+  let q = st.questions.find((x) => x.status === 'open');
+  assert.equal(q.title, '명령줄 도구를 먼저 올릴까요?'); assert.deepEqual(q.options, ['올리고 진행', '직접 할게']);
+  assert.equal(st.flows[0].status, 'waiting', '남은 질문이 있으면 내 차례'); assert.match(st.ceo.waiting[0].label, /명령줄 도구/);
+  // 화면에서 답을 보내면(세션이 받기 전) 물음은 닫히고 '전달 대기'
+  const sent = { id: 'a1', ts: T(4), kind: 'say', sid: st.flows[0].sid, text: '[지휘판에서 물음에 답함] 명령줄 도구를 먼저 올릴까요?\n고른 것: 올리고 진행' };
+  const st2 = stateOf(buildFlows(L), { project: 'app', inbox: [sent], now: T(4) });
+  assert.ok(!st2.questions.some((x) => x.status === 'open'), '두 번 보내지 않게 닫힘'); assert.equal(st2.ceo.waiting.length, 0);
+  assert.ok(st2.notes.some((n) => /전달 대기/.test(n.text)));
+  assert.match(q.id, /^q\d\d$/, '짧은 번호');
+  L.push(entryOf(h('UserPromptSubmit', { prompt: '올리고 진행' }), T(5)));
+  st = stateOf(buildFlows(L), { project: 'app', now: T(6) });
+  assert.ok(!st.questions.some((x) => x.kind === 'wrap' && x.status === 'open'), '다음 말을 하면 질문은 닫힘');
+  assert.equal(st.flows.find((x) => x.ask === '올릴까?').status, 'done');
+  const A = [entryOf(h('UserPromptSubmit', { prompt: '고를래' }), T(1)), entryOf(h('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'a', tool_input: { questions: [{ question: '어느 쪽?', options: [{ label: '왼쪽' }, { label: '오른쪽' }] }] } }), T(2))];
+  st = stateOf(buildFlows(A), { project: 'app', now: T(3) });
+  q = st.questions.find((x) => x.kind === 'auq'); assert.equal(q.title, '어느 쪽?'); assert.deepEqual(q.options, ['왼쪽', '오른쪽']); assert.equal(st.flows[0].status, 'waiting');
+  A.push(entryOf(h('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'a', tool_input: {} }), T(4)));
+  assert.ok(!stateOf(buildFlows(A), { project: 'app', now: T(5) }).questions.some((x) => x.kind === 'auq'), '앱 창에서 답하면 닫힘');
+  st = stateOf(buildFlows([entryOf(h('UserPromptSubmit', { prompt: '봐 줘' }), T(1))]), { project: 'app', mod: { open: { id: 'tu1', ts: T(2), title: '확인', checks: ['빨강', '파랑'] } }, now: T(3) });
+  q = st.questions.find((x) => x.ask === 'tu1'); assert.equal(q.options.length, 2, '맞음/다름 물음도 화면에서 고를 수 있게'); assert.equal(q.flow, st.flows[0].id);
+});
+
+test('대표 n0036: 명령으로 만든 파일도 나온 것에 · PDF·워드·그림도 문서', () => {
+  assert.equal(docKind('out/a.pdf'), 'doc'); assert.equal(docKind('a.docx'), 'doc'); assert.equal(docKind('b.pptx'), 'doc'); assert.equal(docKind('c.xlsx'), 'doc'); assert.equal(docKind('d.png'), 'doc'); assert.equal(docKind('e.js'), '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-out-'));
+  fs.mkdirSync(path.join(dir, 'node_modules/x'), { recursive: true }); fs.writeFileSync(path.join(dir, 'node_modules/x/r.md'), 'x');
+  fs.writeFileSync(path.join(dir, 'old.md'), 'old'); const past = new Date(Date.now() - 3600e3); fs.utimesSync(path.join(dir, 'old.md'), past, past);
+  record(dir, h('UserPromptSubmit', { prompt: '보고서 만들어 줘' }), new Date(Date.now() - 1000).toISOString());
+  fs.mkdirSync(path.join(dir, 'out')); fs.writeFileSync(path.join(dir, 'out/report.pdf'), '%PDF');
+  record(dir, h('Stop', { last_assistant_message: '만들었어요' }), new Date().toISOString());
+  const f = stateOf(page(dir).sessions, { project: 'app' }).flows[0];
+  assert.deepEqual(f.docs.map((d) => d.path), ['out/report.pdf'], '이번에 생긴 것만 · node_modules·예전 파일 빼고');
+  assert.ok(f.steps.some((s) => (s.docs || []).some((d) => d.doc === 'report.pdf')));
+});
+
+test('대표 n0038·n0034·n0036: 켜질 때 적은 세션에 첫 말 · 전달 대기→전달됨 · 자세히 스위치 · 문서 종류별 열기', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-live-'));
+  const cmd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-live-ui-'));
+  fs.writeFileSync(path.join(cmd, 'index.html'), '<!doctype html><head><title>지휘판</title></head><body></body>');
+  fs.mkdirSync(path.join(dir, '.claude/session-board'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/session-board/mod.json'), JSON.stringify({ live: { sid: 'livesess0001', at: new Date().toISOString() } }));
+  const old = process.env.SB_COMMAND_DIR; process.env.SB_COMMAND_DIR = cmd;
+  const srv = await serve(dir, { port: 0 }); const base = `http://127.0.0.1:${srv.address().port}`;
+  const post = (k, b) => fetch(base + '/command/api/' + k, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(b) });
+  const state = async () => (await fetch(base + '/command/api/state')).json();
+  try {
+    // 지시 기록이 하나도 없어도 켜질 때 적어 둔 세션에 보냄(밀어 두지 않음)
+    const r = await post('note', { flow: '', text: '안녕 첫 말' }); const j = await r.json();
+    assert.equal(r.status, 200); assert.ok(!j.queued, '살아 있는 세션이 있으면 밀어 두지 않음'); assert.match(j.info, /전달 대기/);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.equal(box.at(-1).sid, 'livesess0001');
+    let st = await state(); assert.ok(st.notes.some((n) => /안녕 첫 말/.test(n.text) && /전달 대기/.test(n.text)), '전달 대기로 보임');
+    // 그 세션이 받으면(지시로 기록) → 전달됨
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'UserPromptSubmit', prompt: '안녕 첫 말' }, new Date(Date.now() + 1000).toISOString());
+    st = await state();
+    assert.ok(!st.notes.some((n) => /전달 대기/.test(n.text)), '받으면 대기 표시는 사라짐');
+    const f = st.flows.find((x) => x.ask === '안녕 첫 말'); assert.equal(f.delivered, '전달됨'); assert.match(f.steps[0].title, /^📨/);
+    // 자세히 스위치: 기본 꺼짐 · 켜면 도구 칸
+    let html = await (await fetch(base + '/command/')).text(); assert.match(html, /🛠 자세히 꺼짐/);
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'ls' } });
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'ls' } });
+    assert.ok(!JSON.stringify((await state()).flows).includes('Bash'));
+    assert.equal((await post('dev', { on: true })).status, 200);
+    html = await (await fetch(base + '/command/')).text(); assert.match(html, /🛠 자세히 켜짐/);
+    assert.ok((await state()).flows.some((x) => x.steps.some((y) => /명령 실행/.test(y.label))), '자세히: 도구 칸이 보임');
+    await post('dev', { on: false });
+    // 문서 종류: .txt 어두운 화면 · 그림·PDF 원본 · 워드는 내려받기 카드
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'UserPromptSubmit', prompt: '파일 만들어 줘' }, new Date(Date.now() - 1000).toISOString());
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'x < y'); fs.writeFileSync(path.join(dir, 'b.png'), 'PNG'); fs.writeFileSync(path.join(dir, 'c.pdf'), '%PDF'); fs.writeFileSync(path.join(dir, 'd.docx'), 'PK');
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'Stop', last_assistant_message: '끝' }, new Date(Date.now() + 5000).toISOString());
+    const g = (p) => fetch(base + '/command/doc/x/' + p);
+    let x = await g('a.txt'); assert.match(x.headers.get('content-type'), /text\/html/); assert.match(await x.text(), /color-scheme:dark[\s\S]*x &lt; y/);
+    x = await g('b.png'); assert.equal(x.headers.get('content-type'), 'image/png');
+    x = await g('c.pdf'); assert.equal(x.headers.get('content-type'), 'application/pdf');
+    x = await g('d.docx'); assert.match(await x.text(), /워드 문서[\s\S]*내려받기/); assert.match(x.headers.get('content-security-policy'), /^sandbox allow-downloads/);
+    x = await g('d.docx?dl=1'); assert.match(x.headers.get('content-disposition'), /attachment/);
+    fs.mkdirSync(path.join(dir, 'out')); fs.writeFileSync(path.join(dir, 'out/e.pdf'), '%PDF');
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'UserPromptSubmit', prompt: 'pdf' }, new Date(Date.now() - 1000).toISOString());
+    record(dir, { session_id: 'livesess0001', hook_event_name: 'Stop', last_assistant_message: '끝' }, new Date(Date.now() + 6000).toISOString());
+    assert.equal((await g('e.pdf')).headers.get('content-type'), 'application/pdf', '화면이 이름만 보내도(docs/ 밖) 찾음');
+  } finally { srv.close(); if (old === undefined) delete process.env.SB_COMMAND_DIR; else process.env.SB_COMMAND_DIR = old; }
 });

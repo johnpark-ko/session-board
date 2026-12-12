@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { answerText, pickText, topicKey, topicOf } from '../hooks/band'
+import { answerText, pickText, topicKey, topicOf, screenAnswer, ASK_WAIT_MS } from '../hooks/band'
 
 const BAND = { plugin: 'session-board', surface: 'desktop', component: 'AbovePrompt' } as const
 const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10 }
@@ -71,6 +71,9 @@ test('옆 칸 물음: 도구를 부르면 옆 칸이 열리고, 누른 답이 �
   expect(drawn).toContain('로그인 확인')
   expect(JSON.stringify(r)).toContain('1. 빨간 글이 보여요 → 맞음')
   expect(JSON.stringify(r)).toContain('고른 것: B: 위 띠')
+  // 돌려주는 값은 글자 하나(대표 n0032 — 객체면 앱이 '모양이 다름' 오류로 Claude 에게 보냄)
+  expect(typeof (r as { result?: unknown }).result).toBe('string')
+  expect((r as { result: string }).result).toContain('고른 것: B: 위 띠')
 })
 
 test('답을 Claude 가 읽을 글로', () => {
@@ -208,5 +211,38 @@ test('옆 칸이 오류로 끝나도 Claude 에게는 오류가 아니라 글로
   const t = JSON.stringify(r)
   expect(t).not.toContain('isError')
   expect(t).toContain('채팅으로')
+  expect(typeof (r as { result?: unknown }).result).toBe('string')
   expect(log).toContain('ask 옆 칸 오류')
+})
+
+test('옆 칸은 끝없이 기다리지 않음: 시간이 지나면 닫고 \'아직 답 없음\' 글 · 물음은 지휘판에 남김(대표 n0032)', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  let mod: { open?: { id: string; late?: boolean } | null; live?: { sid: string } } = {}
+  let closed: (v: unknown) => void = () => {}
+  const shut = new Promise(r => { closed = r })
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-me-1234-rest' }) as never)
+  on('fs.read', (_, e) => ((e as { path: string }).path.endsWith('mod.json') ? { value: JSON.stringify(mod) } : { deny: 'ENOENT' }) as never)
+  on('fs.write', (_, e) => { const w = e as { path: string; text: string }; if (w.path.endsWith('mod.json')) mod = JSON.parse(w.text); return { value: undefined } as never })
+  on('ui.close', (_, e) => { closed((e as { value?: unknown }).value); return { value: undefined } as never })
+  on('ui.open', async () => ({ value: { isPlaced: true, value: await shut } }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(mod.live?.sid).toBe('sess-me-1234') // 켜질 때 세션 번호를 적음(대표 n0038)
+  const call = $.tool.call({ tool: 'mcp__session-board__ask', title: '확인', checks: ['가'] } as never)
+  for (let i = 0; i < 400 && !mod.open; i++) await new Promise(r => setTimeout(r, 5))
+  await clock.advance(ASK_WAIT_MS + 1000)
+  const r = await call as { result?: unknown }
+  expect(typeof r.result).toBe('string')
+  expect(String(r.result)).toContain('답이 없어')
+  expect(mod.open?.late).toBe(true) // 지휘판 '내 차례'에 남음
+})
+
+test('지휘판에서 확인 목록에 답함: 모두 맞음 · 메모의 번호 다름 · marks 그대로(대표 n0032)', () => {
+  const a = { id: 'x', title: 't', checks: ['가', '나', '다'], marks: [null, null, null] as ('ok' | 'no' | null)[], options: [], pick: null }
+  expect(screenAnswer(a, { id: '1', ts: '', choice: '모두 맞음' }).marks).toEqual(['ok', 'ok', 'ok'])
+  expect(screenAnswer(a, { id: '1', ts: '', choice: '다른 것 있음 — 메모에', memo: '2 다름, 3번 틀림' }).marks).toEqual(['ok', 'no', 'no'])
+  expect(screenAnswer(a, { id: '1', ts: '', marks: ['no', 'ok', null] }).marks).toEqual(['no', 'ok', null])
+  const b = { ...a, checks: [], marks: [], options: ['A: 하나', 'B: 둘'] }
+  expect(screenAnswer(b, { id: '1', ts: '', choice: 'B' }).pick).toBe(1)
 })
