@@ -4,14 +4,27 @@ import { answerText, pickText, topicKey, topicOf } from '../hooks/band'
 const BAND = { plugin: 'session-board', surface: 'desktop', component: 'AbovePrompt' } as const
 const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10 }
 
-test('입력칸 위 한 줄: 상태와 [지휘판 보기] — 누르면 /session-board:open', async ($, on) => {
+test('입력칸 위 한 줄: [지휘판 보기] 를 누르면 기본 브라우저로 바로(Claude 안 거침)', async ($, on) => {
+  const ran: string[][] = []
   const sent: string[] = []
-  on('command.run', (_, e) => {
-    sent.push(e.command)
-    return { text: '' } as never
-  })
+  on('process.run', (_, e) => { ran.push([...(e as { argv: string[] }).argv]); return { value: { exitCode: 0, stdout: '', stderr: '' } } as never })
+  on('command.run', (_, e) => { sent.push(e.command); return { text: '' } as never })
+  on('ui.toast', () => ({ value: undefined }) as never)
   const ui = await $.ui.mount({ ...BAND, props: PROPS })
   expect(JSON.stringify(await ui.find({ type: 'Text' }))).toContain('일하는 중')
+  await ui.press({ key: 'open' })
+  expect(ran.length).toBe(1)
+  expect(ran[0]?.[0]).toBe('node')
+  expect(ran[0]?.slice(-1)).toEqual(['browser'])
+  expect(sent).toEqual([])
+  await ui.unmount()
+})
+
+test('브라우저로 못 열면 예전처럼 /session-board:open', async ($, on) => {
+  const sent: string[] = []
+  on('process.run', () => ({ value: { exitCode: 2, stdout: '', stderr: '' } }) as never)
+  on('command.run', (_, e) => { sent.push(e.command); return { text: '' } as never })
+  const ui = await $.ui.mount({ ...BAND, props: PROPS })
   await ui.press({ key: 'open' })
   expect(sent).toEqual(['session-board:open'])
   await ui.unmount()

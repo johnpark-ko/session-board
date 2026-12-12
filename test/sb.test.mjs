@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { entryOf, buildFlows, renderHtml, record, kindOf, labelOf, sysKindOf, mask, docKind, optionsOf, topicKey, serve, readMod } from '../session-board/bin/sb.mjs';
+import { entryOf, buildFlows, renderHtml, record, kindOf, labelOf, sysKindOf, mask, docKind, optionsOf, topicKey, serve, readMod, browserCommand } from '../session-board/bin/sb.mjs';
 
 const SB = fileURLToPath(new URL('../session-board/bin/sb.mjs', import.meta.url));
 const T = (i) => `2026-12-12T03:00:${String(i).padStart(2, '0')}.000Z`;
@@ -210,4 +210,13 @@ test('도우미: 기록된 문서만 열림 · 시안 고르기는 inbox 에', a
     assert.equal(inbox.length, 1); assert.equal(inbox[0].option, 'B: 둘'); assert.ok(inbox[0].id);
     assert.deepEqual(readMod(dir), {});
   } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('지휘판 보기 → 기본 브라우저(맥·윈도우·리눅스) · 우리 주소만', () => {
+  const u = 'http://127.0.0.1:7712/';
+  assert.deepEqual(browserCommand(u, 'darwin'), ['open', [u]]);
+  assert.deepEqual(browserCommand(u, 'win32'), ['rundll32', ['url.dll,FileProtocolHandler', u]]);
+  assert.deepEqual(browserCommand(u, 'linux'), ['xdg-open', [u]]);
+  assert.throws(() => browserCommand('https://evil.example/', 'darwin'));
+  assert.throws(() => browserCommand('http://127.0.0.1:7712/ & calc', 'win32'));
 });

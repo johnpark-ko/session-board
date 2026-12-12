@@ -1,5 +1,5 @@
 // 세션 지휘판 — 입력칸 위 한 줄(대표 q210 A): 지금 상태 + [지휘판 보기] 단추.
-// 단추를 누르면 /session-board:open 명령을 돌림 → Claude 가 인앱 브라우저에 흐름 화면을 엶.
+// 단추를 누르면 보기 도우미를 켜고 기본 브라우저(크롬 등)로 바로 엶(대표 q17 A) — 안 되면 /session-board:open(인앱 브라우저).
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -181,7 +181,12 @@ export const register: Register = on => {
         <Button
           key="open"
           label="지휘판 보기"
-          onPress={() => void $.command.run({ command: 'session-board:open' })}
+          onPress={async () => {
+            // 대표 q17 A: Claude 를 안 거치고 이 컴퓨터의 기본 브라우저(크롬 등)로 바로. 안 되면 예전처럼 명령으로(앱 안 브라우저)
+            const r = await $.process.run(['node', `${$.plugin.root}/bin/sb.mjs`, 'browser'], { timeoutMs: 15000 }).catch(() => null)
+            if (r && r.exitCode === 0) $.ui.toast('세션 지휘판을 브라우저로 열었어요')
+            else await $.command.run({ command: 'session-board:open' })
+          }}
         />
         <Button key="hide" label="숨기기" onPress={() => update($, isHidden, () => true)} />
       </Box>

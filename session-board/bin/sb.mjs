@@ -555,6 +555,18 @@ export async function ensureServer(projectDir, { port = portOf(projectDir), spaw
   return null;
 }
 
+/** 주소를 이 컴퓨터의 기본 브라우저로 엶(맥 open · 윈도우 url.dll · 리눅스 xdg-open). 주소는 늘 우리 127.0.0.1 주소뿐. */
+export function browserCommand(url, platform = process.platform) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw new Error('bad url');
+  if (platform === 'darwin') return ['open', [url]];
+  if (platform === 'win32') return ['rundll32', ['url.dll,FileProtocolHandler', url]]; // 셸 없이 기본 브라우저
+  return ['xdg-open', [url]];
+}
+function openInBrowser(url) {
+  const [cmd, args] = browserCommand(url);
+  import('node:child_process').then(({ spawn }) => spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref());
+}
+
 function readStdin() { try { return JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; } }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
@@ -569,6 +581,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const file = render(projectDir);
     const url = await ensureServer(projectDir);
     console.log(url ? `열 주소: ${url}` : `도우미를 못 켰어요(번호 ${portOf(projectDir)} 를 다른 프로그램이 씀) — 대신 파일: ${pathToFileURL(file).href} (저절로 새로 고침 안 됨)`);
+  } else if (cmd === 'browser') { // 입력칸 위 '지휘판 보기'(대표 n0013 · q17 A): Claude 를 안 거치고 기본 브라우저(크롬 등)로 바로
+    render(projectDir);
+    const url = await ensureServer(projectDir);
+    if (!url) { console.log(`도우미를 못 켰어요(번호 ${portOf(projectDir)} 를 다른 프로그램이 씀)`); process.exit(2); }
+    openInBrowser(url); console.log(`열었어요: ${url}`);
   } else if (cmd === 'serve') { await serve(projectDir); }
-  else { console.log('쓰는 법: sb.mjs record|start|render|open|serve (훅·명령이 부름)'); }
+  else { console.log('쓰는 법: sb.mjs record|start|render|open|browser|serve (훅·명령·단추가 부름)'); }
 }
