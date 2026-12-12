@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 세션 지휘판 — 7가지 더 넣기 시안(대표 n0010 · q07 A). 공용 틀(상황판 docs/templates/_template-mockup-tabs.html) 복사. -->
+<title>7가지 기능 시안</title>
+<meta name="board-doc" content="seven-features-2026-12-12.html">
+<meta name="board-tabs" content='[
+ {"id":"classify","title":"자동 분류","req":"n0010","isNew":true,"options":[{"id":"A","label":"낱말로 묶기(사용량 없음)","rec":true},{"id":"B","label":"작은 모델로 묶기(더 정확 · 사용량 조금)"}],"keep":false,"drop":false},
+ {"id":"timeline","title":"세션 타임라인","req":"n0010","isNew":true,"options":[{"id":"A","label":"지시마다 한 줄 + 칸 막대","rec":true},{"id":"B","label":"한 줄에 지시 색 구간"}],"keep":false,"drop":false},
+ {"id":"talk","title":"대화","req":"n0010","isNew":true,"options":[{"id":"A","label":"오른쪽 칸의 대화 탭","rec":true},{"id":"B","label":"흐름 그림 아래 말풍선"}],"keep":false,"drop":false},
+ {"id":"docs","title":"문서","req":"n0010","isNew":true,"options":[{"id":"A","label":"오른쪽 목록 → 가운데에서 읽기","rec":true},{"id":"B","label":"새 창으로 열기"}],"keep":false,"drop":false},
+ {"id":"mock","title":"시안","req":"n0010","isNew":true,"options":[{"id":"A","label":"가운데에 시안 + 고르기 단추","rec":true},{"id":"B","label":"옆 칸 물음으로만 고르기"}],"keep":false,"drop":false},
+ {"id":"confirm","title":"대표 확인","req":"n0010","isNew":true,"options":[{"id":"A","label":"흐름 맨 끝 ✅ 확인 칸","rec":true},{"id":"B","label":"오른쪽 자세히에만"}],"keep":false,"drop":false},
+ {"id":"alert","title":"알림 띠","req":"n0010","isNew":true,"options":[{"id":"A","label":"맨 위 띠 + 입력칸 위 색 + 앱 알림","rec":true},{"id":"B","label":"맨 위 띠만"}],"keep":false,"drop":false}
+]'>
+<meta name="board-options" content="A: 7가지 모두 추천안 | B: 7가지 모두 B안">
+<style>
+/* 문서 색 — apps/mobile/src/theme/tokens.json light·dark */
+:root{--bg:#FFFFFF;--sf:#F1F5F8;--sf2:#E2EAF0;--tx:#0B1B2B;--tx2:#3A4B5A;--ln:#5B6D7C;--dv:#D3DDE4;--pr:#0A5470;--onpr:#FFFFFF;--prs:#D9EEF1;--onprs:#0B1B2B;--bad:#A01C14;--lamp:#FFE9A0;--ink:#0B1B2B;color-scheme:light}
+:root[data-theme="dark"]{--bg:#0B141B;--sf:#152230;--sf2:#1E2E3C;--tx:#EAF2F7;--tx2:#B4C4CF;--ln:#8CA0AF;--dv:#2A3B4A;--pr:#7ED0DB;--onpr:#062430;--prs:#1F3F4A;--onprs:#EAF2F7;--bad:#FF8A80;--lamp:#FFE9A0;--ink:#0B1B2B;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;overflow-x:clip}
+body{background:var(--bg);color:var(--tx);font:15px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif}
+.wrap{width:96%;max-width:none;margin:0 auto;padding:0 14px 60px}
+h1{font-size:22px;margin:14px 0 4px}h2{font-size:18px;margin:0 0 6px}
+p{margin:0 0 6px}
+.lede{color:var(--tx2);max-width:80ch}
+.box{background:var(--sf);border:1px solid var(--dv);border-radius:14px;padding:14px 16px;margin:10px 0}
+.seg{display:inline-flex;border:1px solid var(--ln);border-radius:999px;overflow:hidden}
+.seg button{font:inherit;font-size:13px;font-weight:700;min-height:48px;padding:0 14px;border:0;background:var(--bg);color:var(--tx);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--pr);color:var(--onpr)}
+.mt-docname{font-weight:800;font-size:14px;flex:1 1 auto}
+
+/* MT-ENGINE-CSS-START — 시안 틀 엔진 v1. 고치지 않는다(docs/design/mockup-tabs-2026-11-24.html 'E') */
+.mt-top{background:var(--bg);border-bottom:1px solid var(--dv);padding:6px 0 0;display:flex;flex-direction:column;gap:2px}
+[data-mt-root="page"]>.mt-top{position:sticky;top:0;z-index:30}
+.mt-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mt-sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:14px;min-height:44px;padding:2px 0}
+.mt-count{font-size:15px;font-weight:800}
+.mt-left{color:var(--tx2);font-weight:700}
+.mt-jump{position:relative;font:inherit;font-size:13px;font-weight:800;min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--bad);background:var(--bg);color:var(--tx);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.mt-jump::after{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+.mt-dot{width:9px;height:9px;border-radius:50%;background:var(--bad);display:inline-block;flex:none;box-shadow:0 0 0 2px var(--bg)}
+.mt-ok{color:var(--pr);font-weight:800}
+.mt-where{color:var(--tx2);font-size:13px}
+.mt-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:2px 0 8px}
+.mt-tab{flex:none;font:inherit;min-height:52px;padding:4px 14px;border-radius:12px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;cursor:pointer;text-align:left}
+.mt-tt{font-size:14px;font-weight:800;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.mt-badge{font-size:12px;font-weight:700;color:var(--tx2);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.mt-tab[data-state="none"] .mt-badge,.mt-tab[data-state="part"] .mt-badge{color:var(--bad)}
+.mt-tab[data-state="picked"] .mt-badge{color:var(--pr)}
+.mt-tab[data-state="done"]{background:var(--sf);border-color:var(--dv);padding:4px 10px}
+.mt-tab[data-state="done"] .mt-tt{font-size:12px;color:var(--tx2)}
+.mt-tab[aria-selected="true"]{background:var(--pr);border-color:var(--pr);color:var(--onpr)}
+.mt-tab[aria-selected="true"] .mt-badge,.mt-tab[aria-selected="true"] .mt-tt{color:var(--onpr)}
+.mt-tab:focus-visible,.mt-st:focus-visible,.mt-pick:focus-visible,.mt-jump:focus-visible{outline:3px solid var(--pr);outline-offset:2px}
+.mt-new{font-size:11px;font-weight:800;background:var(--lamp);color:var(--ink);border-radius:4px;padding:0 5px}
+.mt-pane{scroll-margin-top:var(--mt-top-h,150px);padding-top:4px}
+.mt-sub{margin:10px 0 12px;display:flex;flex-direction:column;gap:8px}
+.mt-subtabs{display:flex;flex-wrap:wrap;gap:6px}
+.mt-st{font:inherit;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);font-size:14px;font-weight:800;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.mt-st.is-keep,.mt-st.is-drop{border-style:dashed}
+.mt-st[aria-selected="true"]{border:2px solid var(--pr);background:var(--prs);color:var(--onprs)}
+.mt-rec{font-size:11px;font-weight:800;background:var(--lamp);color:var(--ink);border-radius:4px;padding:1px 5px}
+.mt-chk{font-size:11px;font-weight:800;background:var(--pr);color:var(--onpr);border-radius:4px;padding:1px 5px}
+.mt-choose{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:12px;background:var(--sf);border:1px solid var(--dv)}
+.mt-what{flex:1 1 220px;font-size:14px}
+.mt-pick{font:inherit;font-size:15px;font-weight:800;min-height:56px;min-width:150px;padding:0 18px;border-radius:12px;border:2px solid var(--pr);background:var(--pr);color:var(--onpr);cursor:pointer}
+.mt-pick[aria-pressed="true"]{background:var(--bg);color:var(--pr)}
+.mt-pick:disabled{cursor:not-allowed;border-color:var(--dv);background:var(--sf2);color:var(--tx2)}
+.mt-next{flex-basis:100%;margin:0;font-size:13px;color:var(--tx2);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mt-banner{padding:10px 12px;border-radius:12px;background:var(--prs);color:var(--onprs);font-weight:700;font-size:14px}
+.mt-auto{padding:16px;border:1px dashed var(--ln);border-radius:12px;color:var(--tx2)}
+.mt-child{margin-top:16px;padding:10px 12px;border-left:4px solid var(--pr);background:var(--bg);border-radius:0 12px 12px 0}
+.mt-child-h{font-weight:800;font-size:15px}
+@media (max-width:560px){
+  .mt-sum{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:6px 0;white-space:nowrap}
+  .mt-sum>*{flex:none}
+  .mt-docname{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
+  .mt-tools{flex-wrap:nowrap}
+}
+[hidden]{display:none!important}
+/* MT-ENGINE-CSS-END */
+</style>
+<style>
+.app{border:1px solid var(--dv);border-radius:14px;overflow:hidden;background:var(--bg);margin:10px 0}
+.app-top{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--sf);border-bottom:1px solid var(--dv);font-size:13px;font-weight:700}
+.grow{flex:1}.pad{padding:10px}
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;border:1px solid var(--dv);background:var(--bg)}
+.pill.live{border-color:var(--pr);color:var(--pr)}.pill.wait{border-color:#C26A00;color:#C26A00}.pill.bad{border-color:var(--bad);color:var(--bad)}.pill.ok{border-color:#16803C;color:#16803C}
+.grp{font-size:12px;font-weight:800;color:var(--tx2);margin:8px 0 4px}
+.it{border:1px solid var(--dv);border-radius:10px;padding:6px 9px;margin:0 0 6px;font-size:13px;background:var(--bg)}.it small{display:block;color:var(--tx2);font-size:11px}
+.tag{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;padding:0 6px;background:var(--prs);color:var(--onprs);margin-right:4px}
+.chain{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.nd{border:1.5px solid var(--dv);border-radius:10px;padding:6px 9px;font-size:12px;background:var(--bg);min-width:88px}.nd i{display:block;font-style:normal;color:var(--tx2);font-size:11px}
+.nd.first{border-color:#6B4FBB}.nd.err{border-color:var(--bad)}.nd.ok{border-color:#16803C;background:color-mix(in srgb,#16803C 8%,var(--bg))}.nd.wait{border-color:#C26A00;background:color-mix(in srgb,#C26A00 8%,var(--bg))}
+.ar{color:var(--ln)}
+.tl{font-size:12px}.tr{display:grid;grid-template-columns:140px 1fr;gap:6px;align-items:center;margin:4px 0}.tt{position:relative;height:16px;background:var(--sf);border-radius:4px}
+.tt i{position:absolute;top:0;bottom:0;border-radius:4px}.c1{background:#2563eb}.c2{background:#7c3aed}.c3{background:#0d9488}.c4{background:var(--bad)}.c5{background:#9ca3af}
+.bub{max-width:80%;border-radius:12px;padding:7px 10px;margin:6px 0;font-size:13px}.me{background:var(--pr);color:var(--onpr);margin-left:auto}.cl{background:var(--sf)}.qa{border:2px solid #C26A00;background:var(--bg)}
+.tabs{display:flex;gap:4px;margin-bottom:6px}.tabs span{font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;border:1px solid var(--dv)}.tabs .on{background:var(--pr);color:var(--onpr);border-color:var(--pr)}
+.cols{display:grid;grid-template-columns:1fr 240px;gap:10px}.box2{border:1px solid var(--dv);border-radius:10px;padding:10px;background:var(--bg)}
+.doc h4{margin:0 0 4px}.doc p{font-size:13px;color:var(--tx2)}
+.mockf{border:1px dashed var(--ln);border-radius:10px;padding:16px;text-align:center;color:var(--tx2);font-size:13px;background:var(--sf)}
+.row{display:flex;align-items:center;gap:6px;font-size:13px;margin:4px 0;flex-wrap:wrap}
+.btn{font:inherit;font-size:12px;font-weight:800;min-height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--ln);background:var(--bg);color:var(--tx)}.btn.pr{background:var(--pr);color:var(--onpr);border-color:var(--pr)}
+.banner{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13px;font-weight:700;border-radius:10px;margin:6px 0}
+.b-wait{background:color-mix(in srgb,#C26A00 14%,var(--bg));border:1px solid #C26A00}.b-bad{background:color-mix(in srgb,var(--bad) 12%,var(--bg));border:1px solid var(--bad)}.b-ok{background:color-mix(in srgb,#16803C 12%,var(--bg));border:1px solid #16803C}
+.band{display:flex;align-items:center;gap:8px;border:1px solid var(--dv);border-radius:10px;padding:6px 10px;font-size:13px;background:var(--sf);margin:6px 0}.band.wait{border-color:#C26A00;background:color-mix(in srgb,#C26A00 10%,var(--sf))}
+.toast{display:inline-block;background:var(--tx);color:var(--bg);border-radius:10px;padding:8px 12px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.input{border:1px solid var(--ln);border-radius:12px;padding:10px;color:var(--tx2);font-size:13px}
+.note{font-size:12px;color:var(--tx2)}
+@media (max-width:760px){.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap" data-mt-root="page">
+  <div class="mt-top"><div class="mt-tools"><span class="mt-docname">7가지 기능 시안 — 세션 지휘판</span><div class="seg" role="group" aria-label="화면 밝기"><button type="button" data-theme-btn="light" aria-pressed="true">밝게</button><button type="button" data-theme-btn="dark" aria-pressed="false">어둡게</button></div></div></div>
+  <header>
+    <h1>세션 지휘판에 7가지 더 넣기</h1>
+    <p class="lede">상황판 지휘판의 자동 분류·타임라인·대화·문서·시안·대표 확인·알림 띠를 <b>이 세션 하나</b> 기준으로 옮겨요. 탭마다 [A안] [B안]을 눌러 보고 [이 안으로]. 그림 속 이름·파일은 예시예요.</p>
+  </header>
+  <div class="mt-panes">
+
+    <section class="mt-pane" data-tab="classify">
+      <div data-option="*" class="box"><b>자동 분류</b> — 지시마다 주제 이름표를 붙여 왼쪽 목록을 주제별로 묶어요. 이름표가 틀리면 눌러서 바꿀 수 있어요.</div>
+      <div data-option="A"><div class="app" style="max-width:320px"><div class="app-top">왼쪽 지시 목록 · 주제별</div><div class="pad">
+        <div class="grp">▾ 로그인 (2)</div><div class="it"><span class="tag">로그인</span>틀린 비밀번호 빨간 글<small>● 하는 중</small></div><div class="it"><span class="tag">로그인</span>자동 로그인 끄기<small>✓ 끝</small></div>
+        <div class="grp">▾ 시험 (1)</div><div class="it"><span class="tag">시험</span>시험 다시 돌려 줘<small>✓ 끝</small></div>
+      </div></div><p class="note">지시 글과 고친 파일 이름의 낱말로 묶어요. 빠르고 사용량을 안 써요. 가끔 '기타'로 빠짐.</p></div>
+      <div data-option="B"><div class="app" style="max-width:320px"><div class="app-top">왼쪽 지시 목록 · 주제별 <span class="pill">🧭 작은 모델</span></div><div class="pad">
+        <div class="grp">▾ 로그인 화면 (2)</div><div class="it"><span class="tag">로그인 화면</span>틀린 비밀번호 빨간 글<small>🧭 근거: login.js 를 고침</small></div><div class="it"><span class="tag">로그인 화면</span>자동 로그인 끄기</div>
+        <div class="grp">▾ 시험 (1)</div><div class="it"><span class="tag">시험</span>시험 다시 돌려 줘</div>
+      </div></div><p class="note">지시가 끝날 때 작은 모델(하이쿠)에 주제를 물어 붙여요. 더 정확하고 근거도 보이지만, 지시마다 사용량이 조금 들어요.</p></div>
+    </section>
+
+    <section class="mt-pane" data-tab="timeline">
+      <div data-option="*" class="box"><b>세션 타임라인</b> — 지금은 지시 하나의 시간표만 있어요. 세션 전체를 한 시간 줄에.</div>
+      <div data-option="A"><div class="app"><div class="app-top">⏱ 세션 타임라인 · 10:00 ─ 11:00</div><div class="pad tl">
+        <div class="tr"><span>시험 다시 돌려 줘</span><div class="tt"><i class="c5" style="left:2%;width:8%"></i></div></div>
+        <div class="tr"><span>로그인 고쳐 줘</span><div class="tt"><i class="c5" style="left:12%;width:10%"></i><i class="c2" style="left:22%;width:8%"></i><i class="c1" style="left:30%;width:12%"></i><i class="c4" style="left:42%;width:3%"></i></div></div>
+        <div class="tr"><span>문서 써 줘</span><div class="tt"><i class="c3" style="left:55%;width:25%"></i></div></div>
+        <p class="note">회색 살펴보기 · 보라 팀 · 파랑 고치기 · 빨강 실패 · 초록 문서 쓰기 — 막대를 누르면 그 지시로.</p>
+      </div></div></div>
+      <div data-option="B"><div class="app"><div class="app-top">⏱ 세션 타임라인</div><div class="pad tl">
+        <div class="tt" style="height:26px"><i class="c5" style="left:2%;width:8%"></i><i class="c1" style="left:12%;width:33%"></i><i class="c3" style="left:55%;width:25%"></i></div>
+        <p class="note">한 줄에 지시마다 색 구간 — 쉬는 시간이 한눈에. 지시 안에서 무엇을 했는지는 안 보임.</p>
+      </div></div></div>
+    </section>
+
+    <section class="mt-pane" data-tab="talk">
+      <div data-option="*" class="box"><b>대화</b> — 지시마다 내가 한 말 → Claude 의 마지막 답 → 옆 칸 물음과 내 답.</div>
+      <div data-option="A"><div class="app" style="max-width:340px"><div class="app-top">오른쪽 칸</div><div class="pad">
+        <div class="tabs"><span>자세히</span><span class="on">대화</span><span>문서</span></div>
+        <div class="bub me">로그인 고쳐 줘 — 틀린 비밀번호면 빨간 글</div>
+        <div class="bub cl">고쳤어요. 시험 1개가 실패해서 다시 고친 뒤 통과했어요.</div>
+        <div class="bub qa">✅ 확인 2개 — ① 맞음 ② 다름</div>
+      </div></div></div>
+      <div data-option="B"><div class="app"><div class="app-top">가운데 · 흐름 그림 아래</div><div class="pad">
+        <div class="chain"><div class="nd first">💬 지시</div><span class="ar">→</span><div class="nd">✏️ 고치기 2</div><span class="ar">→</span><div class="nd ok">✓ 끝</div></div>
+        <div class="bub me">로그인 고쳐 줘</div><div class="bub cl">고쳤어요. 시험 통과.</div>
+      </div></div><p class="note">그림과 말이 한 화면에. 대신 흐름이 길면 아래로 길어져요.</p></div>
+    </section>
+
+    <section class="mt-pane" data-tab="docs">
+      <div data-option="*" class="box"><b>문서</b> — Claude 가 이번 지시에서 쓴 문서(.md · .html)만 목록에. 이 폴더 안에서만, 읽기만.</div>
+      <div data-option="A"><div class="app"><div class="cols pad">
+        <div class="box2 doc"><h4>📄 로그인 고친 것 정리.md</h4><p>틀린 비밀번호면 입력칸 아래에 빨간 글을 보여요. 고친 파일: login.js · auth.js …</p></div>
+        <div class="box2"><div class="tabs"><span>자세히</span><span>대화</span><span class="on">문서 2</span></div><div class="it">📄 로그인 고친 것 정리.md<small>10:24 · 읽는 중</small></div><div class="it">🎨 오류 글 자리 시안.html<small>10:20</small></div></div>
+      </div></div></div>
+      <div data-option="B"><div class="app" style="max-width:340px"><div class="app-top">오른쪽 칸 · 문서 2</div><div class="pad"><div class="it">📄 로그인 고친 것 정리.md <span class="pill">↗ 새 창</span></div><div class="it">🎨 오류 글 자리 시안.html <span class="pill">↗ 새 창</span></div></div></div><p class="note">누르면 앱 안 브라우저 새 탭으로. 지휘판 화면은 그대로 남아요.</p></div>
+    </section>
+
+    <section class="mt-pane" data-tab="mock">
+      <div data-option="*" class="box"><b>시안</b> — Claude 가 만든 시안을 지휘판 안에서 보고, 골라서 보내면 Claude 에게 전달.</div>
+      <div data-option="A"><div class="app"><div class="app-top">🎨 오류 글 자리 시안 <span class="grow"></span><span class="pill wait">고를 것 1</span></div><div class="pad">
+        <div class="mockf">[ 시안 화면 — A안: 입력칸 아래 빨간 글 / B안: 화면 위 띠 ]</div>
+        <div class="row" style="margin-top:8px"><button class="btn pr">● A: 입력칸 아래</button><button class="btn">B: 화면 위 띠</button><span class="grow"></span><button class="btn pr">보내기</button></div>
+      </div></div></div>
+      <div data-option="B"><div class="app" style="max-width:420px"><div class="app-top">⏸ 내 차례 (앱 옆 칸)</div><div class="pad"><b>오류 글 자리 — 어느 안으로?</b><div class="row"><button class="btn">A: 입력칸 아래</button><button class="btn">B: 화면 위 띠</button><button class="btn pr">보내기</button></div><p class="note">시안은 지휘판에서 보고, 고르기는 옆 칸 물음에서. 지금 있는 길이라 만들 것이 적어요.</p></div></div></div>
+    </section>
+
+    <section class="mt-pane" data-tab="confirm">
+      <div data-option="*" class="box"><b>대표 확인</b> — 지시 끝에 Claude 가 확인할 것을 올리면, 맞음/다름 결과가 흐름에 남아요.</div>
+      <div data-option="A"><div class="app"><div class="pad">
+        <div class="chain"><div class="nd first">💬 지시</div><span class="ar">→</span><div class="nd">✏️ 고치기 2</div><span class="ar">→</span><div class="nd">⚙️ 시험</div><span class="ar">→</span><div class="nd wait">✅ 확인 2<i>맞음 1 · 다름 1</i></div></div>
+        <p class="note">흐름 맨 끝 칸. 누르면 오른쪽에 항목마다 결과. 다 맞음이면 초록, 다름이 있으면 주황, 아직이면 '내 차례'.</p>
+      </div></div></div>
+      <div data-option="B"><div class="app" style="max-width:320px"><div class="app-top">오른쪽 자세히</div><div class="pad"><div class="it">✅ 확인 ① 빨간 글 → 맞음<br>✅ 확인 ② 첫 화면 → 다름</div></div></div><p class="note">흐름 그림은 그대로, 결과는 오른쪽에서만.</p></div>
+    </section>
+
+    <section class="mt-pane" data-tab="alert">
+      <div data-option="*" class="box"><b>알림 띠</b> — 허락 기다림 · 실패 · 내 차례 · 끝남을 놓치지 않게.</div>
+      <div data-option="A">
+        <div class="banner b-wait">⏸ 허락 기다림 — 빌드 폴더 지우기 · 채팅 창에서 허락해 주세요</div>
+        <div class="banner b-bad">✗ 실패 1 — login.test.js · 누르면 그 칸으로</div>
+        <div class="banner b-ok">✓ 끝 — 로그인 고쳐 줘 · 7분</div>
+        <div class="band wait">📊 세션 지휘판 · ⏸ 내 차례 1 · 지시 3 · 일 24 <span class="grow"></span><button class="btn pr">지휘판 보기</button></div>
+        <div class="input">입력칸</div>
+        <p style="margin-top:8px"><span class="toast">🔔 세션 지휘판: 허락을 기다려요</span></p>
+        <p class="note">지휘판 맨 위 띠 + 입력칸 위 한 줄 색이 바뀜 + 앱 알림(토스트). 다른 일을 하다가도 알 수 있어요.</p>
+      </div>
+      <div data-option="B">
+        <div class="banner b-wait">⏸ 허락 기다림 — 빌드 폴더 지우기</div>
+        <div class="band">📊 세션 지휘판 · ● 일하는 중 · 지시 3 · 일 24</div>
+        <p class="note">지휘판을 열어 둘 때만 보여요. 조용함.</p>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<script>
+// 밝게·어둡게(엔진 밖 — 문서마다 그대로 둬도 됨)
+(function () {
+  var root = document.documentElement;
+  var set = function (v) { root.setAttribute('data-theme', v); document.querySelectorAll('[data-theme-btn]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.themeBtn === v)); }); };
+  set(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  document.addEventListener('click', function (e) { var b = e.target.closest('[data-theme-btn]'); if (b) set(b.dataset.themeBtn); });
+})();
+</script>
+<script>
+// MT-ENGINE-JS-START — 시안 틀 엔진 v1. 고치지 않는다(docs/design/mockup-tabs-2026-11-24.html 'C'·'E')
+(function () {
+  'use strict';
+  var V = 1, MAX_TABS = 8, MAX_OPTS = 6;
+  var ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,23}$/;
+  var OPT_RE = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣-]{0,7}$/;
+  function str(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return Array.from(s).slice(0, n).join(''); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function choices(t) {
+    var a = t.options.map(function (o) { return { id: o.id, short: o.id + '안', label: o.label, rec: o.rec }; });
+    if (t.keep) a.push({ id: 'keep', short: '유지', label: t.keepLabel, rec: false });
+    if (t.drop) a.push({ id: 'drop', short: '제외', label: t.dropLabel, rec: false });
+    return a;
+  }
+  function choiceOf(t, id) { var c = choices(t).filter(function (x) { return x.id === id; }); return c[0] || null; }
+  /** <meta name="board-tabs"> → 탭 목록. 모양이 틀린 탭·안은 조용히 버린다(상황판 쪽도 같은 규칙). */
+  function parseTabs(raw) {
+    var a; try { a = JSON.parse(raw); } catch (e) { return []; }
+    if (!Array.isArray(a)) return [];
+    var out = [], seen = {};
+    a.forEach(function (t) {
+      if (!t || typeof t.id !== 'string' || !ID_RE.test(t.id) || seen[t.id] || out.length >= MAX_TABS) return;
+      var title = str(t.title, 20); if (!title) return;
+      var opts = [], so = {};
+      (Array.isArray(t.options) ? t.options : []).forEach(function (o) {
+        if (!o || typeof o.id !== 'string' || !OPT_RE.test(o.id) || /^(keep|drop)$/i.test(o.id) || so[o.id.toUpperCase()] || opts.length >= MAX_OPTS) return;
+        var label = str(o.label, 80); if (!label) return;
+        so[o.id.toUpperCase()] = 1; opts.push({ id: o.id, label: label, rec: o.rec === true });
+      });
+      var tab = { id: t.id, title: title, options: opts, keep: t.keep !== false, drop: t.drop !== false,
+        keepLabel: str(t.keepLabel, 40) || '지금 모습 그대로', dropLabel: str(t.dropLabel, 40) || '이 요청은 하지 않음',
+        parent: typeof t.parent === 'string' ? t.parent : null, req: str(t.req, 12) || null, isNew: t.isNew === true, done: null };
+      if (choices(tab).length < 1) return;
+      if (typeof t.done === 'string' && choiceOf(tab, t.done)) tab.done = t.done;
+      seen[t.id] = 1; out.push(tab);
+    });
+    return out.filter(function (t) { return !t.parent || out.some(function (p) { return p.id === t.parent && !p.parent; }); });
+  }
+  /** 옛 약속 <meta name="board-options" content="A: … | B: …"> → 탭 하나(id main, 유지·제외 없음). */
+  function fromOptions(raw) {
+    var opts = [];
+    String(raw || '').split('|').forEach(function (p) {
+      var m = /^\s*([A-Za-z0-9가-힣][A-Za-z0-9가-힣-]{0,7})\s*[:：]\s*(.+?)\s*$/.exec(p);
+      if (m && opts.length < 12) opts.push({ id: m[1], label: str(m[2], 80), rec: /\(추천\)/.test(m[2]) });
+    });
+    return opts.length > 1 ? [{ id: 'main', title: str(document.title, 20) || '시안', options: opts, keep: false, drop: false, keepLabel: '', dropLabel: '', parent: null, req: null, isNew: false, done: null }] : [];
+  }
+
+  function mount(root, tabs, cfg) {
+    if (!tabs.length) return;
+    cfg = cfg || {};
+    var byId = {}; tabs.forEach(function (t) { byId[t.id] = t; });
+    var tops = tabs.filter(function (t) { return !t.parent; });
+    var kids = function (id) { return tabs.filter(function (t) { return t.parent === id; }); };
+    var inFrame = window.parent !== window;
+    var st = { picks: {}, view: {}, cur: null, host: !cfg.report ? 'demo' : inFrame ? 'wait' : 'alone', sent: false };
+    var own = function (sel, scope) { return Array.prototype.filter.call((scope || root).querySelectorAll(sel), function (n) { return n.closest('[data-mt-root]') === root; }); };
+
+    function setPicks(obj) {
+      st.picks = {};
+      Object.keys(obj || {}).forEach(function (k) { var t = byId[k]; if (t && !t.done && choiceOf(t, obj[k])) st.picks[k] = obj[k]; });
+    }
+    if (cfg.storeKey) { try { setPicks(JSON.parse(localStorage.getItem(cfg.storeKey) || '{}')); } catch (e) { /* 상황판 안(sandbox)에서는 저장소가 막힘 — 상황판이 mockup-restore 로 되돌려 줌 */ } }
+    if (cfg.initial) setPicks(cfg.initial);
+    function save() { if (cfg.storeKey) { try { localStorage.setItem(cfg.storeKey, JSON.stringify(st.picks)); } catch (e) { /* 막혀도 이 화면 동안은 기억 */ } } }
+    function post(m) { if (!cfg.report || !inFrame) return; m.v = V; m.doc = cfg.doc || ''; try { window.parent.postMessage(m, '*'); } catch (e) { /* 보내지 못해도 고르기는 됨 */ } }
+
+    var skipped = function (t) { var p = t.parent && byId[t.parent]; return !!p && ((p.done || st.picks[p.id]) === 'drop'); };
+    var open = function () { return tabs.filter(function (t) { return !t.done && !skipped(t); }); };
+    var left = function () { return open().filter(function (t) { return !st.picks[t.id]; }); };
+    var nameOf = function (t) { return t.parent ? byId[t.parent].title + ' · ' + t.title : t.title; };
+    var topOf = function (t) { return t.parent ? byId[t.parent] : t; };
+    function whereText() {
+      if (st.host === 'demo') return cfg.where || '';
+      if (st.sent) return '';
+      if (st.host === 'board') return '보내기는 오른쪽 패널의 [시안 확정 전송]';
+      if (st.host === 'wait') return '';
+      return '여기서는 고르기만 돼요 — 보내기는 상황판에서 이 시안을 열어 오른쪽 패널에서';
+    }
+
+    // 맨 위: 요약 줄 + 요청 탭
+    var top = own('.mt-top')[0];
+    if (!top) { top = document.createElement('div'); top.className = 'mt-top'; root.insertBefore(top, root.firstChild); }
+    var sum = document.createElement('div'); sum.className = 'mt-sum'; sum.setAttribute('role', 'status'); sum.setAttribute('aria-live', 'polite');
+    var bar = document.createElement('div'); bar.className = 'mt-tabs'; bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', '요청');
+    top.appendChild(sum); top.appendChild(bar);
+
+    // 탭마다 pane · 안 그림 · (없으면) 유지·제외 안내
+    var panes = own('.mt-panes')[0] || root;
+    var paneOf = {};
+    tabs.forEach(function (t) {
+      var p = own('[data-tab="' + t.id + '"]')[0];
+      if (!p) { p = document.createElement('section'); p.className = 'mt-pane' + (t.parent ? ' mt-child' : ''); p.setAttribute('data-tab', t.id); ((t.parent && paneOf[t.parent]) || panes).appendChild(p); }
+      p.id = p.id || 'mt-' + (cfg.prefix || '') + t.id.replace(/\./g, '-');
+      p.setAttribute('role', t.parent ? 'group' : 'tabpanel');
+      paneOf[t.id] = p;
+      var opts = optEls(p);
+      ['keep', 'drop'].forEach(function (k) {
+        if (!t[k] || opts.some(function (n) { return n.getAttribute('data-option') === k; })) return;
+        var d = document.createElement('div'); d.className = 'mt-auto'; d.setAttribute('data-option', k);
+        d.innerHTML = k === 'keep' ? '<b>유지</b> — ' + esc(t.keepLabel) + '. 이 요청은 지금 동작을 바꾸지 않아요.' : '<b>제외</b> — ' + esc(t.dropLabel) + '. 이 요청은 만들지 않고 기록만 남겨요.';
+        var kidPane = p.querySelector(':scope > .mt-child');
+        p.insertBefore(d, kidPane || null);
+      });
+      var sub = document.createElement('div'); sub.className = 'mt-sub';
+      if (t.parent) { var h = document.createElement('div'); h.className = 'mt-child-h'; h.textContent = t.title; p.insertBefore(h, p.firstChild); }
+      var first = optEls(p).filter(function (n) { return n.getAttribute('data-option') !== '*'; })[0];
+      p.insertBefore(sub, first || null);
+      t._sub = sub;
+    });
+    function optEls(p) { return Array.prototype.filter.call(p.querySelectorAll('[data-option]'), function (n) { return n.closest('[data-tab]') === p; }); }
+
+    function defView(t) {
+      if (t.done) return t.done;
+      if (st.picks[t.id]) return st.picks[t.id];
+      var rec = t.options.filter(function (o) { return o.rec; })[0];
+      return (rec || choices(t)[0]).id;
+    }
+    function tabState(t) {
+      var g = [t].concat(kids(t.id)).filter(function (x) { return !x.done && !skipped(x); });
+      var p = g.filter(function (x) { return st.picks[x.id]; });
+      return { all: g.length, got: p.length, state: !g.length ? 'done' : p.length === g.length ? 'picked' : p.length ? 'part' : 'none' };
+    }
+
+    function renderTop() {
+      var op = open(), lf = left(), w = whereText(), h = '';
+      if (st.sent) h = '<span class="mt-ok">보냈어요 — 바꾸려면 상황판 메모로 알려 주세요</span>';
+      else if (!op.length) h = '<span class="mt-ok">모두 확정 — 고를 것이 없어요</span>';
+      else {
+        h = '<span class="mt-count">' + op.length + '개 중 ' + (op.length - lf.length) + '개 고름</span>';
+        if (lf.length) h += '<span class="mt-left">남은 것</span>' + lf.map(function (t) { return '<button type="button" class="mt-jump" data-jump="' + esc(t.id) + '"><i class="mt-dot" aria-hidden="true"></i>' + esc(nameOf(t)) + '</button>'; }).join('');
+        else h += '<span class="mt-ok">모두 골랐어요</span>';
+      }
+      if (w) h += '<span class="mt-where">· ' + esc(w) + '</span>';
+      sum.innerHTML = h;
+      bar.innerHTML = tops.map(function (t) {
+        var s = tabState(t), badge;
+        if (s.state === 'done') badge = '확정 ' + (t.done ? choiceOf(t, t.done).short : '');
+        else if (s.state === 'picked') badge = '✓ ' + (s.all === 1 ? choiceOf(t, st.picks[t.id] || kids(t.id).map(function (k) { return st.picks[k.id]; }).filter(Boolean)[0]).short : '고름');
+        else if (s.state === 'part') badge = '<i class="mt-dot" aria-hidden="true"></i>' + s.got + '/' + s.all + ' 고름';
+        else badge = '<i class="mt-dot" aria-hidden="true"></i>고르지 않음';
+        if (s.state === 'picked' && s.all > 1) badge = '✓ ' + [t].concat(kids(t.id)).filter(function (x) { return st.picks[x.id]; }).map(function (x) { return choiceOf(x, st.picks[x.id]).short; }).join('·');
+        return '<button type="button" role="tab" class="mt-tab" data-state="' + s.state + '" data-go="' + esc(t.id) + '" aria-controls="' + esc(paneOf[t.id].id) + '" aria-selected="' + (st.cur === t.id) + '">' +
+          '<span class="mt-tt">' + (t.isNew ? '<span class="mt-new">새</span>' : '') + (s.state === 'done' ? '✓ ' : '') + esc(t.title) + '</span><span class="mt-badge">' + badge + '</span></button>';
+      }).join('');
+      if (cfg.sticky) root.style.setProperty('--mt-top-h', (top.offsetHeight + 8) + 'px');
+    }
+    function renderSub(t) {
+      var view = st.view[t.id] || defView(t), sub = t._sub, picked = st.picks[t.id];
+      var p = paneOf[t.id];
+      optEls(p).forEach(function (n) { var o = n.getAttribute('data-option'); n.hidden = !(o === '*' || o === view); });
+      if (t.done) {
+        var dc = choiceOf(t, t.done);
+        sub.innerHTML = '<div class="mt-banner">확정 — ' + esc(dc.short) + ' ' + esc(dc.label) + (t.req ? ' (' + esc(t.req) + ')' : '') + ' · 다시 고르지 않아요</div>';
+        return;
+      }
+      if (skipped(t)) {
+        sub.innerHTML = '<div class="mt-banner">위에서 ‘제외’를 골라 이 질문은 묻지 않아요</div>';
+        optEls(p).forEach(function (n) { if (n.getAttribute('data-option') !== '*') n.hidden = true; });
+        return;
+      }
+      var cs = choices(t), cv = choiceOf(t, view);
+      var h = '<div class="mt-subtabs" role="tablist" aria-label="' + esc(nameOf(t)) + ' 안">' + cs.map(function (c) {
+        return '<button type="button" role="tab" class="mt-st is-' + (c.id === 'keep' || c.id === 'drop' ? c.id : 'opt') + (picked === c.id ? ' picked' : '') + '" data-view="' + esc(c.id) + '" data-t="' + esc(t.id) + '" aria-selected="' + (view === c.id) + '">' +
+          esc(c.short) + (c.rec ? '<span class="mt-rec">추천</span>' : '') + (picked === c.id ? '<span class="mt-chk">✓ 고름</span>' : '') + '</button>';
+      }).join('') + '</div>';
+      var on = picked === view, lf = left().filter(function (x) { return x.id !== t.id; });
+      h += '<div class="mt-choose"><div class="mt-what"><b>' + esc(cv.short) + '</b> — ' + esc(cv.label) + (picked && !on ? '<br><span class="mt-where">지금 고른 것: ' + esc(choiceOf(t, picked).short) + '</span>' : '') + '</div>' +
+        '<button type="button" class="mt-pick" data-pick="' + esc(view) + '" data-t="' + esc(t.id) + '" aria-pressed="' + on + '"' + (st.sent ? ' disabled' : '') + ' title="' + (on ? '다시 누르면 고른 것을 지워요' : '') + '">' +
+        (st.sent ? '보냈어요' : on ? '✓ 이 안으로 골랐어요' : picked ? '이 안으로 바꾸기' : '이 안으로') + '</button>';
+      if (picked && !st.sent) h += '<p class="mt-next">' + (lf.length ? '다음 고를 것 <button type="button" class="mt-jump" data-jump="' + esc(lf[0].id) + '"><i class="mt-dot" aria-hidden="true"></i>' + esc(nameOf(lf[0])) + ' →</button>' : '<span class="mt-ok">모두 골랐어요</span> ' + esc(whereText())) + '</p>';
+      sub.innerHTML = h + '</div>';
+    }
+    function render() {
+      renderTop();
+      tops.forEach(function (t) { paneOf[t.id].hidden = st.cur !== t.id; });
+      tabs.forEach(renderSub);
+    }
+    function go(id, scroll) {
+      var t = byId[id]; if (!t) return;
+      st.cur = topOf(t).id; render();
+      try { if (cfg.sticky) history.replaceState(null, '', '#t=' + encodeURIComponent(st.cur)); } catch (e) { /* sandbox 에서 막혀도 괜찮음 */ }
+      if (scroll && cfg.sticky) paneOf[id].scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    root.addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b || b.closest('[data-mt-root]') !== root) return;
+      if (b.dataset.go) go(b.dataset.go, false);
+      else if (b.dataset.jump) go(b.dataset.jump, true);
+      else if (b.dataset.view) { st.view[b.dataset.t] = b.dataset.view; renderSub(byId[b.dataset.t]); }
+      else if (b.dataset.pick && !st.sent) {
+        var t = byId[b.dataset.t], c = b.dataset.pick;
+        if (st.picks[t.id] === c) delete st.picks[t.id]; else st.picks[t.id] = c;
+        save(); render();
+        var ch = st.picks[t.id] ? choiceOf(t, st.picks[t.id]) : null;
+        post({ type: 'mockup-choice', tab: t.id, choice: ch ? ch.id : null });
+        kids(t.id).forEach(function (k) { if (skipped(k) && st.picks[k.id]) { delete st.picks[k.id]; post({ type: 'mockup-choice', tab: k.id, choice: null }); } });
+      }
+    });
+    if (cfg.report) {
+      window.addEventListener('message', function (e) {
+        if (e.source !== window.parent || !e.data || e.data.v !== V) return;
+        var d = e.data;
+        if (d.type === 'mockup-host') st.host = 'board';
+        else if (d.type === 'mockup-restore') { setPicks(d.picks); save(); }
+        else if (d.type === 'mockup-goto') { go(d.tab, true); return; }
+        else if (d.type === 'mockup-sent') st.sent = true;
+        else return;
+        render();
+      });
+      if (st.host === 'wait') setTimeout(function () { if (st.host === 'wait') { st.host = 'other'; render(); } }, 1200);
+      window.addEventListener('resize', function () { renderTop(); });
+    }
+    var hash = /[#&]t=([^&]+)/.exec(location.hash || '');
+    var start = hash && byId[decodeURIComponent(hash[1])] ? decodeURIComponent(hash[1]) : (left()[0] ? topOf(left()[0]).id : tops[0].id);
+    st.cur = topOf(byId[start]).id;
+    render();
+    post({ type: 'mockup-ready', tabs: tabs.map(function (t) { return t.id; }), picks: st.picks });
+    return { state: st };
+  }
+
+  window.MockupTabs = { mount: mount, parseTabs: parseTabs, fromOptions: fromOptions, version: V };
+  var page = document.querySelector('[data-mt-root="page"]');
+  if (page) {
+    var mt = document.querySelector('meta[name="board-tabs"]');
+    var tabs = mt ? parseTabs(mt.content) : [];
+    if (!tabs.length) { var mo = document.querySelector('meta[name="board-options"]'); if (mo) tabs = fromOptions(mo.content); }
+    var md = document.querySelector('meta[name="board-doc"]');
+    var doc = (md && md.content) || decodeURIComponent(location.pathname.split('/').pop() || '') || document.title;
+    mount(page, tabs, { report: true, sticky: true, doc: doc, storeKey: 'mockpick:v1:' + doc });
+  }
+  document.querySelectorAll('[data-mt-root="demo"]').forEach(function (r, i) {
+    var init = {}; try { init = JSON.parse(r.getAttribute('data-mt-initial') || '{}'); } catch (e) { init = {}; }
+    mount(r, parseTabs(r.getAttribute('data-mt-tabs') || '[]'), { report: false, where: r.getAttribute('data-mt-where') || '', prefix: 'd' + i + '-', initial: init });
+  });
+})();
+// MT-ENGINE-JS-END
+</script>
+</body>
+</html>
