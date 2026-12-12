@@ -286,9 +286,9 @@ export function renderHtml(sessions, { project = '', now = new Date().toISOStrin
   for (const x of order) { const t = topics[topicKey(x.f.text)] || (x.f.done ? '기타' : '분류 중'); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(x); }
   const hasTopics = Object.keys(topics).length > 0;
   let k = 0;
-  const list = [...groups.entries()].map(([t, xs]) => `${hasTopics ? `<div class="grp" data-g="${esc(t)}">▾ ${esc(t)} <small>${xs.length}</small></div>` : ''}${xs.map(({ f, id }) => {
+  const list = [...groups.entries()].map(([t, xs]) => `${hasTopics ? `<div class="grp" data-g="${esc(t)}">▾ ${esc(t)} <small>${xs.length}</small></div>` : ''}${xs.map(({ s, f, id }) => {
     const st = stateOf(f); const errs = f.nodes.some((n) => n.errors.length);
-    return `<button class="it ${st[0]}${k++ >= 5 && f.done ? ' old' : ''}" data-f="${id}" data-end="${f.done ? 1 : 0}"><span class="t">${esc(cut(f.text, 60))}</span><small>${st[1]} · ${hm(f.start)} · ${dur(f.start, f.done || now)}${errs ? ' · <b class="bad">실패</b>' : ''}${f.docs.length ? ` · ${f.docs.some((d) => d.kind === 'mock') ? '🎨' : '📄'}` : ''}</small></button>`;
+    return `<button class="it ${st[0]}${k++ >= 5 && f.done ? ' old' : ''}" data-f="${id}" data-s="${esc(s.sid)}" data-t="${esc(f.start)}" data-end="${f.done ? 1 : 0}"><span class="t">${esc(cut(f.text, 60))}</span><small>${st[1]} · ${hm(f.start)} · ${dur(f.start, f.done || now)}${errs ? ' · <b class="bad">실패</b>' : ''}${f.docs.length ? ` · ${f.docs.some((d) => d.kind === 'mock') ? '🎨' : '📄'}` : ''}</small></button>`;
   }).join('')}`).join('');
   const centers = order.map(({ f, id }) => `<section class="fv" data-f="${id}" hidden><div class="vflow">${chainHtml(f, id, now)}</div><div class="vtime" hidden>${timeHtml(f, now)}</div></section>`).join('');
   const sides = order.map(({ f, id }) => `<section class="fd" data-f="${id}" hidden>${sideHtml(f, id, asksOf(f), now)}</section>`).join('');
@@ -298,7 +298,7 @@ export function renderHtml(sessions, { project = '', now = new Date().toISOStrin
       + `<div class="mid"><div class="vt"><span id="vtitle">흐름 그림</span><div class="seg"><button data-v="flow" aria-pressed="true">흐름</button><button data-v="time" aria-pressed="false">시간표</button><button data-v="tl" aria-pressed="false">타임라인</button></div></div>`
       + `<div class="vview">${centers}</div><div class="vtl" hidden>${sessionTimelineHtml(order, asksOf, now)}</div>`
       + `<div id="viewer" hidden><div class="vh"><b id="vname"></b><span class="sp"></span><button id="vclose">✕ 닫기</button></div><div id="vbody"></div><div id="vpick" hidden></div></div>`
-      + `<p class="note">칸을 누르면 오른쪽에 자세히 · 빨강 = 실패 · 주황 = 허락·답 기다림 · 점 = 아직 안 본 결과 · 🎨 시안 · 📄 문서</p></div><aside class="side">${sides}</aside></div>${mopts}`
+      + `<p class="note">칸을 누르면 오른쪽에 자세히 · 빨강 = 실패 · 주황 = 허락·답 기다림 · 점 = 아직 안 본 결과 · 🎨 시안 · 📄 문서</p></div><aside class="side">${sides}<div id="say" hidden><textarea id="saytext" rows="3" maxlength="2000" placeholder="Claude 에게 보낼 말 (Ctrl·⌘+Enter 로 보내기)"></textarea><div class="sayb"><small id="saysaid"></small><span class="sp"></span><button id="saysend">보내기</button></div></div></aside></div>${mopts}`
     : '<p class="empty">아직 적힌 일이 없어요 — 채팅으로 지시하면 여기에 흐름이 생겨요.</p>';
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>세션 지휘판 · ${esc(project)}</title><style>${CSS}</style></head><body data-live="${live ? 1 : 0}"><header><span class="dot ${live ? 'live' : ''}"></span><h1>세션 지휘판</h1><small>${esc(project)} · ${hm(now)} 기준</small><span class="sp"></span><span class="pill">지시 ${all.length} · 일 ${tools}</span>${fails ? `<span class="pill bad">실패 ${fails}</span>` : ''}</header>
@@ -361,6 +361,8 @@ main{padding:10px 12px}.empty,.note,.none{color:var(--sub);font-size:12px}
 .todo,.its,.cks{margin:2px 0 0;padding-left:18px}.todo .ok{color:var(--sub)}.todo .now{font-weight:700;color:var(--live)}.cks .ok{color:var(--done)}.cks .no{color:var(--err)}.cks .none{color:var(--sub)}
 .its li{margin:4px 0}.its b{font-weight:600}.its code{display:block;font-size:11px;background:var(--bg);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}.its small{display:block;color:var(--sub)}.its em{display:block;color:var(--err);font-style:normal}.its li.err b{color:var(--err)}
 .bub{border-radius:12px;padding:7px 10px;margin:6px 0;font-size:13px;overflow-wrap:anywhere}.bub pre{margin:4px 0 0;white-space:pre-wrap;font:inherit}.bub.me{background:var(--live);color:#fff;margin-left:20%}.bub.cl{background:var(--bg)}.bub.dim{color:var(--sub)}.bub.qa{border:2px solid var(--wait)}.bub small{display:block;color:var(--sub)}
+#say{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}#say textarea{width:100%;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);resize:vertical}
+.sayb{display:flex;align-items:center;gap:6px;margin-top:4px}.sayb small{color:var(--sub);font-size:11px}#saysend{border:1px solid var(--live);border-radius:999px;background:var(--live);color:#fff;padding:3px 14px;font-size:12px;font-weight:700}
 .dl{display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px;margin:0 0 6px}.dl small{display:block;color:var(--sub);font-size:11px;overflow-wrap:anywhere}
 `;
 
@@ -399,6 +401,7 @@ function client() {
   function apply() {
     readOpts();
     var items = $$('.lst .it'); if (!items.length) return;
+    if (ui.follow) { var nf = items.filter(function (b) { return b.dataset.s === ui.follow.s && b.dataset.t > ui.follow.t; })[0]; if (nf) { ui.f = nf.dataset.f; ui.follow = null; } }
     var f = ui.f && document.querySelector('.lst .it[data-f="' + ui.f + '"]') ? ui.f : items[0].dataset.f; ui.f = f;
     var it0 = document.querySelector('.lst .it[data-f="' + f + '"]'); if (it0 && it0.dataset.end === '1') seen[f] = 1;
     var q = (ui.q || '').trim().toLowerCase(), inp = document.getElementById('q'); if (inp && inp.value !== (ui.q || '')) inp.value = ui.q || '';
@@ -420,6 +423,7 @@ function client() {
     var tab = ui.tab || 'det';
     $$('.fd[data-f="' + f + '"] .stabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     $$('.fd[data-f="' + f + '"] .sp-det,.fd[data-f="' + f + '"] .sp-talk,.fd[data-f="' + f + '"] .sp-docs').forEach(function (e) { e.hidden = e.className !== 'sp-' + tab; });
+    var say = document.getElementById('say'); if (say) say.hidden = !(http && tab === 'talk');
     var n = ui.n && ui.n.indexOf(f + '.') === 0 && document.querySelector('.fd[data-f="' + f + '"] [data-d="' + ui.n + '"]') ? ui.n : f + '.h';
     $$('.fd[data-f="' + f + '"] .det').forEach(function (d) { d.hidden = d.dataset.d !== n; });
     $$('.node').forEach(function (x) { x.classList.toggle('on', x.dataset.n === n && n.slice(-2) !== '.h'); });
@@ -438,6 +442,7 @@ function client() {
         .then(function (r) { document.getElementById('vsent').textContent = r.ok ? '보냈어요 — Claude 에게 전달돼요' : '못 보냈어요(' + r.status + ')'; });
       return;
     }
+    else if (b.id === 'saysend') { send(); return; }
     else if (b.dataset.tab) { ui.tab = b.dataset.tab; if (b.dataset.f) ui.f = b.dataset.f; }
     else if (b.dataset.f) { ui.f = b.dataset.f; ui.n = null; if (b.classList.contains('lk') || b.classList.contains('act')) { ui.v = 'flow'; ui.doc = null; } }
     else if (b.dataset.n) ui.n = ui.n === b.dataset.n ? null : b.dataset.n;
@@ -445,16 +450,28 @@ function client() {
     else if (b.id === 'more') ui.more = 1;
     apply();
   });
+  function send() { // 지휘판 안 대화(대표 n0014 · q19 A): 고른 지시의 그 세션 Claude 에게
+    var ta = document.getElementById('saytext'), said = document.getElementById('saysaid'), it = document.querySelector('.lst .it[data-f="' + ui.f + '"]');
+    var text = (ta.value || '').trim(); if (!text || !it) { said.textContent = '보낼 말을 써 주세요'; return; }
+    said.textContent = '보내는 중…';
+    fetch('/say', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sid: it.dataset.s, text: text }) }).then(function (r) {
+      if (!r.ok) { said.textContent = '못 보냈어요(' + r.status + ')'; return; }
+      ta.value = ''; said.textContent = '보냈어요 — Claude 가 받으면 새 지시로 위에 떠요';
+      ui.follow = { s: it.dataset.s, t: new Date(Date.now() - 5000).toISOString() }; save();
+    }).catch(function () { said.textContent = '못 보냈어요'; });
+  }
+  document.addEventListener('keydown', function (e) { if (e.target.id === 'saytext' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
   document.addEventListener('input', function (e) { if (e.target.id === 'q') { ui.q = e.target.value; apply(); } });
   apply();
   if (!http) { setTimeout(function () { save(); location.reload(); }, 10000); return; }
   setInterval(function () {
-    if (document.activeElement && document.activeElement.id === 'q') return;
+    if (document.activeElement && (document.activeElement.id === 'q' || document.activeElement.id === 'saytext')) return;
     fetch(location.pathname, { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var d = new DOMParser().parseFromString(t, 'text/html'), h = d.querySelector('header');
       var keep = document.getElementById('viewer'), nm = keep && keep.parentNode ? keep : null;
       var m = d.getElementById('m'); if (!m) return;
       var nv = m.querySelector('#viewer'); if (nm && nv) nv.replaceWith(nm); // 열어 둔 문서·시안은 그대로
+      var ks = document.getElementById('say'), ns = m.querySelector('#say'); if (ks && ns) ns.replaceWith(ks); // 쓰던 말도 그대로
       document.getElementById('m').replaceChildren.apply(document.getElementById('m'), Array.prototype.slice.call(m.childNodes));
       if (h) document.querySelector('header').innerHTML = h.innerHTML;
       apply();
@@ -500,6 +517,20 @@ export function record(projectDir, hookInput, now) {
 /** 프로젝트마다 늘 같은 번호(7700~7799) — 다시 열어도 같은 주소. */
 export function portOf(projectDir) { let h = 0; for (const c of path.resolve(projectDir)) h = (h * 31 + c.codePointAt(0)) >>> 0; return 7700 + (h % 100); }
 
+/** 요청 몸(JSON · 8KB 까지) → fn(b) 이 돌려준 상태 번호로 답함. */
+function readBody(req, res, fn) {
+  let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > 8000) req.destroy(); });
+  req.on('end', () => { let b; try { b = JSON.parse(raw); } catch { res.writeHead(400); return res.end(); } res.writeHead(fn(b || {})); res.end(); });
+}
+/** 화면 → 세션 우편함(inbox.json): 이 도우미만 씀 · 모드가 읽고 자기 세션 것만 전함. 최근 50개만. */
+export function pushInbox(projectDir, item) {
+  const file = path.join(dataDir(projectDir), 'inbox.json');
+  let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  list.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: new Date().toISOString(), ...item });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(list.slice(-50))); fs.renameSync(file + '.tmp', file);
+}
+
 /** 보기 도우미(대표 n0668): 인앱 브라우저는 PC 파일을 한 번 찍은 사진처럼만 보여 줘서 저절로 새로 고침이 안 됨 →
  *  /open 이 이 작은 도우미를 켜고 http://127.0.0.1:<번호>/ 로 엶. 이 컴퓨터 안에서만(127.0.0.1) · 화면 한 장만 줌 ·
  *  아무도 안 보면 30분 뒤 저절로 꺼짐 — 따로 켜고 끌 것 없음. */
@@ -518,22 +549,25 @@ export function serve(projectDir, { port = portOf(projectDir), idleMs = 30 * 60 
       res.writeHead(200, { 'content-type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:", 'x-content-type-options': 'nosniff' });
       return res.end(body);
     }
+    if (u.pathname === '/say' && req.method === 'POST') { // 지휘판 안 대화(대표 q19 A) → 모드가 그 세션에 전달(inbox.json)
+      if (req.headers.origin !== `http://127.0.0.1:${srv.address().port}`) { res.writeHead(403); return res.end(); } // 이 화면에서 온 것만(Origin 꼭 있어야)
+      return readBody(req, res, (b) => {
+        const text = String(b.text ?? '').trim(); const sid = String(b.sid ?? '');
+        const { sessions } = page(projectDir);
+        if (!text || text.length > 2000 || !sessions.some((x) => x.sid === sid)) return 400;
+        pushInbox(projectDir, { kind: 'say', sid, text }); return 204;
+      });
+    }
     if (u.pathname === '/pick' && req.method === 'POST') { // 시안 고르기 → 모드가 세션에 전달(inbox.json)
       const origin = req.headers.origin; // 다른 웹 페이지가 몰래 보내지 못하게: 이 화면에서 온 것만
       if (origin && origin !== `http://127.0.0.1:${srv.address().port}`) { res.writeHead(403); return res.end(); }
-      let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > 4000) req.destroy(); });
-      req.on('end', () => {
-        let b; try { b = JSON.parse(raw); } catch { res.writeHead(400); return res.end(); }
+      return readBody(req, res, (b) => {
         const { sessions } = page(projectDir); const rel = String(b.file);
         let opts = []; try { opts = optionsOf(fs.readFileSync(path.join(projectDir, rel), 'utf8').slice(0, 20000)); } catch {}
-        if (allowedDocs(sessions).get(rel) !== 'mock' || !opts.includes(b.option)) { res.writeHead(400); return res.end(); } // 시안에 적힌 보기만
-        const file = path.join(dataDir(projectDir), 'inbox.json');
-        let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
-        list.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, file: String(b.file), option: cut(b.option, 120), ts: new Date().toISOString() });
-        fs.writeFileSync(file + '.tmp', JSON.stringify(list.slice(-50))); fs.renameSync(file + '.tmp', file);
-        res.writeHead(204); res.end();
+        if (allowedDocs(sessions).get(rel) !== 'mock' || !opts.includes(b.option)) return 400; // 시안에 적힌 보기만
+        const owner = sessions.find((x) => x.flows.some((f) => f.docs.some((d) => d.path === rel))); // 그 시안을 쓴 세션에
+        pushInbox(projectDir, { kind: 'pick', sid: owner ? owner.sid : '', file: rel, option: b.option }); return 204;
       });
-      return;
     }
     if (u.pathname !== '/' && u.pathname !== '/board.html') { res.writeHead(404); return res.end(); }
     const { html } = page(projectDir);

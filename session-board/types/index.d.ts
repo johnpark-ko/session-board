@@ -9,8 +9,8 @@ export type Ask = {
   pick: number | null
 }
 
-/** 흐름 화면에서 시안 하나를 고른 것(보기 도우미가 inbox.json 에 적음). */
-export type Pick = { id: string; file: string; option: string; ts: string }
+/** 흐름 화면 → 세션(보기 도우미가 inbox.json 에 적음): 시안 고르기(pick) 또는 화면에 쓴 말(say). sid = 받을 세션(12자). */
+export type Pick = { id: string; ts: string; kind?: 'pick' | 'say'; sid?: string; file?: string; option?: string; text?: string }
 /** 모드가 적고 흐름 화면이 읽는 mod.json. */
 export type ModFile = {
   topics?: Record<string, string>

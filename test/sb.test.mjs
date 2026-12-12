@@ -209,6 +209,16 @@ test('도우미: 기록된 문서만 열림 · 시안 고르기는 inbox 에', a
     const inbox = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
     assert.equal(inbox.length, 1); assert.equal(inbox[0].option, 'B: 둘'); assert.ok(inbox[0].id);
     assert.deepEqual(readMod(dir), {});
+    assert.equal(inbox[0].sid, 's1', '고르기는 그 시안을 쓴 세션에');
+    const say = (body, headers = { origin: base }) => fetch(`${base}/say`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal((await say({ sid: 's1', text: '버튼을 파랗게' })).status, 204);
+    assert.equal((await say({ sid: 's1', text: '몰래' }, {})).status, 403, 'Origin 없으면 막음');
+    assert.equal((await say({ sid: 's1', text: '몰래' }, { origin: 'http://evil.example' })).status, 403);
+    assert.equal((await say({ sid: 'nobody', text: '아무' })).status, 400, '모르는 세션은 안 받음');
+    assert.equal((await say({ sid: 's1', text: '   ' })).status, 400);
+    const box = JSON.parse(fs.readFileSync(path.join(dir, '.claude/session-board/inbox.json'), 'utf8'));
+    assert.deepEqual(box.slice(-1).map((x) => [x.kind, x.sid, x.text]), [['say', 's1', '버튼을 파랗게']]);
+    assert.match(await (await fetch(base + '/')).text(), /id="saytext"/, '대화 입력칸이 화면에');
   } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

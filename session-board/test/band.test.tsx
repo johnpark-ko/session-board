@@ -109,10 +109,28 @@ test('흐름 화면에서 고른 시안이 세션에 전해짐(켜기 전 것은
   on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => { sent.push(e.text); return { text: e.text } as never })
+  on('session.id', () => ({ value: 'any-session' }) as never)
   on('fs.read', (_, e) => { return ((e as { path: string }).path.endsWith('inbox.json') ? { value: JSON.stringify(inbox) } : { deny: 'ENOENT' }) as never })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(3100)
   await clock.advance(3100)
   expect(sent.length).toBe(1)
   expect(sent[0]).toContain('「B: 둘」')
+})
+
+test('지휘판 안 대화: 이 세션 것만 사람 말 그대로 전함', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  const sent: { text: string; asUser?: boolean }[] = []
+  const inbox = [
+    { id: 'a', kind: 'say', sid: 'sess-me-1234', text: '버튼 색을 파랗게 해 줘', ts: '2999-01-01T00:00:01.000Z' },
+    { id: 'b', kind: 'say', sid: 'sess-other-9', text: '다른 세션 말', ts: '2999-01-01T00:00:02.000Z' },
+  ]
+  on('tool.register', (_, e) => ({ value: { name: (e as { name: string }).name } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-me-1234-rest-of-id' }) as never)
+  on('prompt.submit', (_, e) => { sent.push({ text: e.text, asUser: (e as { origin?: { asUser?: boolean } }).origin?.asUser }); return { text: e.text } as never })
+  on('fs.read', (_, e) => ((e as { path: string }).path.endsWith('inbox.json') ? { value: JSON.stringify(inbox) } : { deny: 'ENOENT' }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3100)
+  expect(sent.map(x => x.text)).toEqual(['버튼 색을 파랗게 해 줘'])
 })

@@ -98,7 +98,13 @@ export const register: Register = on => {
       const fresh = list.filter(p => p && typeof p.ts === 'string' && p.ts > since).sort((x, y) => (x.ts < y.ts ? -1 : 1))
       if (!fresh.length) return
       await update($, pickedUpTo, () => fresh[fresh.length - 1]!.ts)
-      for (const p of fresh) void $.prompt.submit({ text: pickText(p) })
+      const me = (await $.session.id()).slice(0, 12) // 기록(sb.mjs)과 같은 12자 — 같은 폴더의 다른 세션 것은 건너뜀
+      for (const p of fresh) {
+        if (p.sid && p.sid !== me) continue
+        // 지휘판 안 대화(대표 q19 A): 사람이 화면에 쓴 말 그대로 · 시안 고르기는 알림 글로
+        if (p.kind === 'say' && typeof p.text === 'string') void $.prompt.submit({ text: p.text.slice(0, 2000), asUser: true })
+        else if (p.file && p.option) void $.prompt.submit({ text: pickText(p) })
+      }
     })
     return next(e)
   })
