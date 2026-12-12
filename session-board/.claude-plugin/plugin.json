@@ -1,6 +1,6 @@
 {
  "name": "session-board",
- "version": "0.2.0",
+ "version": "0.3.0",
  "displayName": "세션 지휘판",
  "description": "이 세션 혼자 쓰는 지휘판 — 서버 없이, 훅이 지시·도구·팀·오류를 이 폴더(.claude/session-board)에 적고 /session-board:open 으로 데스크톱 앱 인앱 브라우저에 흐름 그림을 띄움(보기만) · 입력칸 위 한 줄에 지금 상태와 [지휘판 보기] 단추. 필요한 것: Node 18 이상.",
  "license": "UNLICENSED",
