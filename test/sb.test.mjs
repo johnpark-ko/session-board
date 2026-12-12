@@ -144,3 +144,21 @@ test('팀 곁가지 · 할 일 · 허락 기다림 · 바뀐 파일 · 칸 자�
   const g = buildFlows([...L, entryOf(h('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }), T(11))])[0].flows[0];
   assert.equal(g.waiting, null, '허락 뒤 일이 이어지면 기다림이 풀림');
 });
+
+test('세 칸 화면: 목록 · 흐름/시간표 · 자세히 · 내 차례 카드', () => {
+  const h = (ev, x = {}) => ({ session_id: 's1', hook_event_name: ev, ...x });
+  const L = [
+    entryOf(h('UserPromptSubmit', { prompt: '끝난 일' }), T(1)), entryOf(h('Stop'), T(2)),
+    entryOf(h('UserPromptSubmit', { prompt: '하는 일' }), T(3)),
+    entryOf(h('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'PASSWORD=hunter2 npm test', description: '시험' } }), T(4)),
+    entryOf(h('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'b', tool_input: { description: '시험' }, error: '1 failed' }), T(5)),
+    entryOf(h('PermissionRequest', { tool_name: 'Bash', tool_input: { description: '빌드 지우기' } }), T(6)),
+  ];
+  const html = renderHtml(buildFlows(L), { project: 'app', now: T(7) });
+  assert.match(html, /class="cols"/); assert.match(html, /class="lst"/); assert.match(html, /class="side"/);
+  assert.match(html, /내 차례 1/); assert.match(html, /허락 기다림 — 빌드 지우기/);
+  assert.match(html, /class="vtime"/); assert.match(html, /data-v="time"/);
+  assert.match(html, /PASSWORD=●●●/); assert.doesNotMatch(html, /hunter2/);
+  assert.ok(html.indexOf('하는 일') < html.indexOf('끝난 일'), '하는 중인 지시가 목록 위');
+  assert.doesNotMatch(renderHtml(buildFlows(L.slice(0, 2)), { now: T(3) }), /내 차례/, '기다리는 것 없으면 카드 없음');
+});
